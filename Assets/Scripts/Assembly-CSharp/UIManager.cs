@@ -41,6 +41,8 @@ public class UIManager : MonoBehaviour
 
 	private bool isAdShowedInThisScene;
 
+	private bool isLoadingLevel;
+
 	private static Canvas[] _canvases;
 
 	public GameObject exclamationPrefab;
@@ -74,10 +76,24 @@ public class UIManager : MonoBehaviour
 		{
 			return;
 		}
+		// A load is already in flight; GameController.CurrentState lags behind it for several frames.
+		if (isLoadingLevel)
+		{
+			return;
+		}
 		// End of a cleared level: advance to the next stage.
 		if (GamePlayManager.CurrentState == GameState.LevelClear)
 		{
 			StartNextStage();
+			return;
+		}
+		// Death: same action as the on-screen retry button, once that button is up.
+		if (GamePlayManager.CurrentState == GameState.GameOver)
+		{
+			if (gameOverView != null && gameOverView.gameObject.activeInHierarchy)
+			{
+				Retry();
+			}
 			return;
 		}
 		// Pre-round "how to play" prompt: begin the run.
@@ -97,6 +113,13 @@ public class UIManager : MonoBehaviour
 
 	public void PrepareLevel()
 	{
+		if (isLoadingLevel)
+		{
+			return;
+		}
+		isLoadingLevel = true;
+		// A level load supersedes a pending casino entry; left set, it reopens the casino on the next Title load.
+		TitleManager.IsShowLottery = false;
 		if (!isAdShowedInThisScene)
 		{
 			isAdShowedInThisScene = true;
@@ -119,6 +142,7 @@ public class UIManager : MonoBehaviour
 		startButton.gameObject.SetActive(true);
 		gamePlayView.Show();
 		isAdShowedInThisScene = false;
+		isLoadingLevel = false;
 	}
 
 	public void OnStartGameButtonClicked()
