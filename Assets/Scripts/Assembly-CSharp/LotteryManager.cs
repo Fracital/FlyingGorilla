@@ -1,6 +1,4 @@
 using System.Collections.Generic;
-using DG.Tweening;
-using Firebase.RemoteConfig;
 using Pinbit.SlotMachine;
 using UnityEngine;
 using UnityEngine.Serialization;
@@ -38,9 +36,7 @@ public class LotteryManager : MonoBehaviour
 
 	public static int GameMachineType;
 
-	private static bool _useLocalMachineType;
-
-	private static bool _survey = true;
+	private const int CasinoMachineType = 1;
 
 	private static bool _isPopping;
 
@@ -76,38 +72,6 @@ public class LotteryManager : MonoBehaviour
 		{
 			return;
 		}
-		if (_survey)
-		{
-			bool atSurveyOffer = SlotController.PlayCount == 10 && _instance.currentMachine.state == 0;
-			bool hasDebugSlot = PlayerPrefs.HasKey("LotteryMachineTypeDebug");
-			if (atSurveyOffer && !hasDebugSlot)
-			{
-				Debug.Log("Show Popup");
-				_isPopping = true;
-				PopupUI.ShowPopup("Bonus!", "You can try the lottery machine with different settings only 20 times. After using the machine, answer the questionnaire and you will earn a large amount of gold.", new string[1] { "Yes" }).AddListener(delegate
-				{
-					Destroy(_instance.currentMachine.gameObject);
-					_isPopping = false;
-					DOVirtual.DelayedCall(0.2f, delegate
-					{
-						_useLocalMachineType = true;
-						PlayerPrefs.SetInt("LotteryMachineOldSlot", GameMachineType);
-						PlayerPrefs.SetInt("LotteryMachineTypeDebug", Random.Range(0, 3));
-						_instance.OpenCurrentMachine();
-						DOVirtual.DelayedCall(0.2f, delegate
-						{
-							_instance.currentMachine.Play();
-						});
-					});
-				});
-			}
-			Debug.Log(string.Format("PlayCount:{0}", SlotController.PlayCount));
-			if (SlotController.PlayCount == 20 && PlayerPrefs.HasKey("LotteryMachineTypeDebug"))
-			{
-				PlayerPrefs.DeleteKey("LotteryMachineTypeDebug");
-				_instance.surveyPanel.Show();
-			}
-		}
 		_instance.currentMachine.Play();
 	}
 
@@ -120,13 +84,7 @@ public class LotteryManager : MonoBehaviour
 		_isPopping = false;
 		if (!currentMachine)
 		{
-			// OFFLINE SHIM: both reads were unguarded in v3.10.
-			GameMachineType = (int)OfflineBackend.GetLong("GameMachineType", 1L);
-			_survey = OfflineBackend.GetBool("Survey", true);
-			if (Debug.isDebugBuild || _useLocalMachineType)
-			{
-				GameMachineType = PlayerPrefs.GetInt("LotteryMachineTypeDebug");
-			}
+			GameMachineType = CasinoMachineType;
 			Debug.Log(string.Format("GameMachineType:{0}", GameMachineType));
 			InstantiateGameMachine(GameMachineType);
 			for (int i = 0; i < specificObjectsForMachine.Count; i++)
