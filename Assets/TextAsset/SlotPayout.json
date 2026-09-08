@@ -1,0 +1,49 @@
+{
+  "lis": [
+    {
+      "prefab": {
+        "instanceID": 42558
+      },
+      "weight": 1,
+      "payoutType": 4,
+      "win2PayoutValue": 0,
+      "win3PayoutValue": 1
+    },
+    {
+      "prefab": {
+        "instanceID": 42560
+      },
+      "weight": 2,
+      "payoutType": 1,
+      "win2PayoutValue": 0.2,
+      "win3PayoutValue": 1
+    },
+    {
+      "prefab": {
+        "instanceID": 42562
+      },
+      "weight": 1,
+      "payoutType": 2,
+      "win2PayoutValue": 2,
+      "win3PayoutValue": 10
+    },
+    {
+      "prefab": {
+        "instanceID": 42564
+      },
+      "weight": 2,
+      "payoutType": 3,
+      "win2PayoutValue": 0.1,
+      "win3PayoutValue": 3
+    },
+    {
+      "prefab": {
+        "instanceID": 42566
+      },
+      "weight": 1,
+      "payoutType": 1,
+      "win2PayoutValue": 0,
+      "win3PayoutValue": 5
+    }
+  ]
+}

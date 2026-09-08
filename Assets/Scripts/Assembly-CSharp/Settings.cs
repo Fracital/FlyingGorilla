@@ -1,0 +1,82 @@
+using MoreMountains.NiceVibrations;
+using UnityEngine;
+
+public static class Settings
+{
+	public static bool TapToMove;
+
+	public static int graphicValue;
+
+	public static float controlSensitivity;
+
+	public static bool Vibration;
+
+	// BUGFIX (no v3.10 counterpart): the display name was PlayFab-only, so it was
+	// lost whenever the backend was unreachable. Persist it locally too.
+	public static string PlayerName;
+
+	// FPS SELECTOR (no v3.10 counterpart): v3.10 probed PlayerPrefs.HasKey("FrameRate")
+	// and discarded the result, and no shipped script ever assigned
+	// Application.targetFrameRate -- so Android ran at Unity's 30 FPS default. The newer
+	// build exposes this through TargetFramerateSettingInfo; this is the same behaviour
+	// rebuilt in the v3.10 export's own idiom, reusing the original "FrameRate" key.
+	public const int MinFrameRate = 30;
+
+	public const int MaxFrameRate = 240;
+
+	public const int DefaultFrameRate = 60;
+
+	public static int FrameRate;
+
+	static Settings()
+	{
+		FrameRate = Mathf.Clamp(PlayerPrefs.GetInt("FrameRate", DefaultFrameRate), MinFrameRate, MaxFrameRate);
+		TapToMove = PlayerPrefs.GetInt("TapToMove", 1) == 1;
+		graphicValue = PlayerPrefs.GetInt("GraphicValue", 1);
+		controlSensitivity = PlayerPrefs.GetFloat("ControlSensitivity", 0.5f);
+		Vibration = PlayerPrefs.GetInt("Vibration", 1) == 1;
+		PlayerName = PlayerPrefs.GetString("PlayerName", string.Empty);
+		MMVibrationManager.SetHapticsActive(Vibration);
+		ApplyFrameRate();
+	}
+
+	// Touching the class runs the static constructor, so the cap is applied before the
+	// first scene loads even if no other script has read Settings yet.
+	[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+	private static void InitializeOnLoad()
+	{
+		ApplyFrameRate();
+	}
+
+	public static void SetFrameRate(int value)
+	{
+		FrameRate = Mathf.Clamp(value, MinFrameRate, MaxFrameRate);
+		ApplyFrameRate();
+		FinishSetting();
+		// v3.10's Save() never flushes; the framerate choice must survive a hard kill.
+		PlayerPrefs.Save();
+	}
+
+	// vSync overrides Application.targetFrameRate entirely, and the Android quality tier
+	// ships vSyncCount: 1, so the cap is a no-op until vSync is switched off here.
+	public static void ApplyFrameRate()
+	{
+		QualitySettings.vSyncCount = 0;
+		Application.targetFrameRate = FrameRate;
+	}
+
+	public static void FinishSetting()
+	{
+		Save();
+	}
+
+	private static void Save()
+	{
+		PlayerPrefs.SetInt("TapToMove", TapToMove ? 1 : 0);
+		PlayerPrefs.SetInt("GraphicValue", graphicValue);
+		PlayerPrefs.SetFloat("ControlSensitivity", controlSensitivity);
+		PlayerPrefs.SetInt("Vibration", Vibration ? 1 : 0);
+		PlayerPrefs.SetString("PlayerName", PlayerName ?? string.Empty);
+		PlayerPrefs.SetInt("FrameRate", FrameRate);
+	}
+}

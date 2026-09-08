@@ -1,0 +1,446 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f586958a515650c72a388b48836387ee, type: 3}
+  m_Name: EM_Settings
+  m_EditorClassIdentifier:
+  mAdvertisingSettings:
+    mAutoInit: 1
+    mAutoLoadAdsMode: 2
+    mAdCheckingInterval: 10
+    mAdLoadingInterval: 20
+    mIosDefaultAdNetworks:
+      bannerAdNetwork: 2
+      interstitialAdNetwork: 2
+      rewardedAdNetwork: 2
+      rewardedInterstitialNetwork: 2
+    mAndroidDefaultAdNetworks:
+      bannerAdNetwork: 2
+      interstitialAdNetwork: 2
+      rewardedAdNetwork: 2
+      rewardedInterstitialNetwork: 2
+    mAdColony:
+      mEnable: 0
+      mAppId:
+        mIosId:
+        mAndroidId:
+      mOrientation: 2
+      mEnableRewardedAdPrePopup: 0
+      mEnableRewardedAdPostPopup: 0
+      mDefaultInterstitialAdId:
+        mIosId:
+        mAndroidId:
+      mDefaultRewardedAdId:
+        mIosId:
+        mAndroidId:
+      mDefaultBannerAdId:
+        mIosId:
+        mAndroidId:
+      mCustomInterstitialAdIds:
+        keys: []
+        values: []
+      mCustomRewardedAdIds:
+        keys: []
+        values: []
+      mCustomBannerAdIds:
+        keys: []
+        values: []
+    mAdMob:
+      mEnable: 1
+      mTargetingSettings:
+        mTagForChildDirectedTreatment: 2
+        mExtraOptions:
+          keys: []
+          values: []
+      mEnableTestMode: 0
+      mUseAdaptiveBanner: 0
+      mAppId:
+        mIosId:
+        mAndroidId:
+      mDefaultBannerAdId:
+        mIosId:
+        mAndroidId:
+      mDefaultInterstitialAdId:
+        mIosId: ca-app-pub-7195447205842611/5427132131
+        mAndroidId: ca-app-pub-7195447205842611/8791662070
+      mDefaultRewardedAdId:
+        mIosId: ca-app-pub-7195447205842611/1446341943
+        mAndroidId: ca-app-pub-7195447205842611/9453179693
+      mDefaultRewardedInterstitialAdId:
+        mIosId:
+        mAndroidId:
+      mCustomBannerAdIds:
+        keys: []
+        values: []
+      mCustomInterstitialAdIds:
+        keys: []
+        values: []
+      mCustomRewardedAdIds:
+        keys:
+        - mName: Level_Complete
+        values:
+        - mIosId: ca-app-pub-7195447205842611/6094069206
+          mAndroidId: ca-app-pub-7195447205842611/4955714521
+      mCustomRewardedInterstitialAdIds:
+        keys: []
+        values: []
+    mAppLovin:
+      mEnable: 0
+      mAgeRestrictMode: 0
+      mSDKKey:
+      mDefaultBannerAdId:
+        mIosId:
+        mAndroidId:
+      mDefaultInterstitialAdId:
+        mIosId:
+        mAndroidId:
+      mDefaultRewardedAdId:
+        mIosId:
+        mAndroidId:
+      mCustomBannerAdIds:
+        keys: []
+        values: []
+      mCustomInterstitialAdIds:
+        keys: []
+        values: []
+      mCustomRewardedAdIds:
+        keys: []
+        values: []
+    mFBAudience:
+      mEnable: 0
+      mBannerAdSize: 0
+      mEnableTestMode: 0
+      mTestDevices: []
+      mDefaultBannerId:
+        mIosId:
+        mAndroidId:
+      mDefaultInterstitialAdId:
+        mIosId:
+        mAndroidId:
+      mDefaultRewardedAdId:
+        mIosId:
+        mAndroidId:
+      mCustomBannerIds:
+        keys: []
+        values: []
+      mCustomInterstitialAdIds:
+        keys: []
+        values: []
+      mCustomRewardedAdIds:
+        keys: []
+        values: []
+    mChartboost:
+      mEnable: 0
+      mCustomInterstitialPlacements: []
+      mCustomRewardedPlacements: []
+    mFairBid:
+      mEnable: 0
+      mPublisherId:
+      mShowTestSuite: 0
+      mDefaultBannerId:
+      mDefaultInterstitialAdId:
+      mDefaultRewardedAdId:
+      mCustomBannerPlacements: []
+      mCustomInterstitialPlacements: []
+      mCustomRewardedPlacements: []
+    mIronSource:
+      mEnable: 0
+      mAppId:
+        mIosId:
+        mAndroidId:
+      mUseAdvancedSetting: 0
+      mSegments:
+        age: 0
+        gender:
+        level: 0
+        isPaying: 0
+        userCreationDate: 0
+        iapt: 0
+        segmentName:
+        customParams:
+          keys: []
+          values: []
+    mMoPub:
+      mEnable: 0
+      mReportAppOpen: 0
+      mITuneAppID:
+      mEnableLocationPassing: 0
+      mUseAdvancedSetting: 0
+      mAllowLegitimateInterest: 0
+      mLogLevel: 70
+      mMediatedNetworks: []
+      mAutoRequestConsent: 0
+      mForceGdprApplicable: 0
+      mDefaultBannerId:
+        mIosId:
+        mAndroidId:
+      mDefaultInterstitialAdId:
+        mIosId:
+        mAndroidId:
+      mDefaultRewardedAdId:
+        mIosId:
+        mAndroidId:
+      mCustomBannerIds:
+        keys: []
+        values: []
+      mCustomInterstitialAdIds:
+        keys: []
+        values: []
+      mCustomRewardedAdIds:
+        keys: []
+        values: []
+    mTapjoy:
+      mEnable: 0
+      mAutoReconnect: 1
+      mAutoReconnectInterval: 10
+      mDefaultInterstitialAdId:
+        mIosId:
+        mAndroidId:
+      mDefaultRewardedAdId:
+        mIosId:
+        mAndroidId:
+      mCustomInterstitialAdIds:
+        keys: []
+        values: []
+      mCustomRewardedAdIds:
+        keys: []
+        values: []
+    mUnityAds:
+      mEnable: 0
+      mAppId:
+        mIosId:
+        mAndroidId:
+      mDefaultBannerAdId:
+        mIosId:
+        mAndroidId:
+      mDefaultInterstitialAdId:
+        mIosId: video
+        mAndroidId: video
+      mDefaultRewardedAdId:
+        mIosId: rewardedVideo
+        mAndroidId: rewardedVideo
+      mCustomBannerAdIds:
+        keys: []
+        values: []
+      mCustomInterstitialAdIds:
+        keys: []
+        values: []
+      mCustomRewardedAdIds:
+        keys: []
+        values: []
+      mEnableTestMode: 0
+      mUseUnityAd4Client: 0
+    mVungleAds:
+      mEnable: 0
+      mAppId:
+        mIosId:
+        mAndroidId:
+      mDefaultInterstitialAdId:
+        mIosId:
+        mAndroidId:
+      mDefaultRewardedAdId:
+        mIosId:
+        mAndroidId:
+      mDefaultBannerAdId:
+        mIosId:
+        mAndroidId:
+      mCustomInterstitialAdIds:
+        keys: []
+        values: []
+      mCustomRewardedAdIds:
+        keys: []
+        values: []
+      mCustomBannerAdIds:
+        keys: []
+        values: []
+      mUseAdvancedSetting: 0
+      mAdvancedSettings:
+        adOrientation: 6
+        prematureAdClosePopup:
+          alertTitle: Alert!!!
+          alertText: You are about to close this ad. If this is a rewarded ad, you might not receive the reward.
+          closeText: Close
+          continueText: Continue
+        enableAdSound: 1
+        minimumDiskSpaceForInitialization: 51000000
+        minimumDiskSpaceForAds: 50000000
+        disableHardwareId: 0
+  mGameServiceSettings:
+    mAutoInit: 1
+    mAutoInitAfterUserLogout: 0
+    mAutoInitDelay: 0
+    mAndroidMaxLoginRequests: 0
+    mGpgsDebugLogEnabled: 0
+    mGpgsPopupGravity: 0
+    mGpgsShouldRequestServerAuthCode: 0
+    mGpgsForceRefreshServerAuthCode: 0
+    mGpgsOauthScopes: []
+    mLeaderboards:
+    - _name: Endless
+      _iosId: endless
+      _androidId: CgkIytHR_JMFEAIQAQ
+    - _name: Level
+      _iosId: level
+      _androidId: CgkIytHR_JMFEAIQAg
+    mAchievements:
+    - _name: Hobbyist
+      _iosId: hobbyist
+      _androidId: CgkIytHR_JMFEAIQAw
+    - _name: Accumulator
+      _iosId: Accumulator
+      _androidId: CgkIytHR_JMFEAIQBA
+    - _name: Exhibitionist
+      _iosId: Exhibitionist
+      _androidId: CgkIytHR_JMFEAIQBQ
+    - _name: Chimp
+      _iosId: Chimp
+      _androidId: CgkIytHR_JMFEAIQBg
+    - _name: Orangutan
+      _iosId: orangutan
+      _androidId: CgkIytHR_JMFEAIQBw
+    - _name: Gorilla
+      _iosId: gorilla
+      _androidId: CgkIytHR_JMFEAIQCA
+    mAndroidXmlResources: "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!--\nGoogle Play game services IDs.\nSave this file as res/values/games-ids.xml in your project.\n-->\n<resources>\n  <!-- app_id -->\n  <string name=\"app_id\" translatable=\"false\">177160349898</string>\n  <!-- package_name -->\n  <string name=\"package_name\" translatable=\"false\">jp.pinbit.flygorilla</string>\n  <!-- achievement Hobbyist -->\n  <string name=\"achievement_hobbyist\" translatable=\"false\">CgkIytHR_JMFEAIQAw</string>\n  <!-- achievement Accumulator -->\n  <string name=\"achievement_accumulator\" translatable=\"false\">CgkIytHR_JMFEAIQBA</string>\n  <!-- achievement Exhibitionist -->\n  <string name=\"achievement_exhibitionist\" translatable=\"false\">CgkIytHR_JMFEAIQBQ</string>\n  <!-- achievement Chimp -->\n  <string name=\"achievement_chimp\" translatable=\"false\">CgkIytHR_JMFEAIQBg</string>\n  <!-- achievement Orangutan -->\n  <string name=\"achievement_orangutan\" translatable=\"false\">CgkIytHR_JMFEAIQBw</string>\n  <!-- achievement Gorilla -->\n  <string name=\"achievement_gorilla\" translatable=\"false\">CgkIytHR_JMFEAIQCA</string>\n  <!-- leaderboard Endless -->\n  <string name=\"leaderboard_endless\" translatable=\"false\">CgkIytHR_JMFEAIQAQ</string>\n  <!-- leaderboard Level -->\n  <string name=\"leaderboard_level\" translatable=\"false\">CgkIytHR_JMFEAIQAg</string>\n</resources>\n"
+    mEnableMultiplayer: 0
+    mEnableSavedGames: 0
+    mAutoConflictResolutionStrategy: 0
+    mGpgsDataSource: 0
+  mInAppPurchaseSettings:
+    mAutoInit: 1
+    mTargetAndroidStore: 0
+    mSimulateAppleAskToBuy: 0
+    mInterceptApplePromotionalPurchases: 1
+    mEnableAmazonSandboxTesting: 0
+    mValidateAppleReceipt: 0
+    mValidateGooglePlayReceipt: 0
+    mProducts:
+    - _name: Remove Ads
+      _type: 1
+      _id: jp.pinbit.flygorilla.remove_ads
+      _price:
+      _description:
+      _storeSpecificIds:
+      - store: 0
+        id: jp.pinbit.flygorilla.remove_ads_googleplay
+      - store: 4
+        id: jp.pinbit.flygorilla.remove_ads_appstore
+  mNotificationSettings:
+    mAutoInit: 1
+    mAutoInitDelay: 0
+    mIosAuthOptions: 7
+    mPushNotificationService: 2
+    mOneSignalAppId:
+    mFirebaseTopics: []
+    mCategoryGroups:
+    - id:
+      name:
+    mDefaultCategory:
+      id: notification.category.default
+      groupId:
+      name: Default
+      description:
+      importance: 0
+      enableBadge: 1
+      lights: 1
+      lightColor: {r: 1, g: 1, b: 1, a: 1}
+      vibration: 1
+      vibrationPattern:
+      lockScreenVisibility: 2
+      sound: 1
+      soundName:
+      actionButtons: []
+    mUserCategories: []
+    mAndroidPermissions:
+    - mElementName: uses-permission
+      mValue: android.permission.RECEIVE_BOOT_COMPLETED
+  mPrivacySettings:
+    mDefaultConsentDialog:
+      mContent:
+      mTitle: Privacy Consent
+      mToggles: []
+      mActionButtons:
+      - id:
+        title:
+        interactable: 0
+        titleColor: {r: 0, g: 0, b: 0, a: 0}
+        backgroundColor: {r: 0, g: 0, b: 0, a: 0}
+        uninteractableTitleColor: {r: 0, g: 0, b: 0, a: 0}
+        uninteractableBackgroundColor: {r: 0, g: 0, b: 0, a: 0}
+    mConsentDialogComposerSettings:
+      mToggleSelectedIndex: 0
+      mButtonSelectedIndex: 0
+      mEnableCopyPasteMode: 0
+    mIsAppTrackingEnabled: 0
+    mAppTrackingSettings:
+      mIOSInfoPlistKeys:
+      - mKey: NSUserTrackingUsageDescription
+        mValue: '[Your usage description]'
+  mRatingRequestSettings:
+    mDefaultRatingDialogContent:
+      mTitle: Rate $PRODUCT_NAME
+      mMessage: How would you rate $PRODUCT_NAME?
+      mLowRatingMessage: That's bad. Would you like to give us some feedback instead?
+      mHighRatingMessage: Awesome! Let's do it!
+      mPostponeButtonText: Not Now
+      mRefuseButtonText: Don't Ask Again
+      mRateButtonText: Rate Now!
+      mCancelButtonText: Cancel
+      mFeedbackButtonText: Send Feedback
+    mMinimumAcceptedStars: 4
+    mSupportEmail:
+    mIosAppId:
+    mAnnualCap: 12
+    mDelayAfterInstallation: 10
+    mCoolingOffPeriod: 10
+    mIgnoreContraintsInDevelopment: 0
+  mSharingSettings:
+    mAndroidPermissions:
+    - mElementName: uses-permission
+      mValue: android.permission.WRITE_EXTERNAL_STORAGE
+    mIOSInfoPlistItems:
+    - mKey: NSPhotoLibraryUsageDescription
+      mValue: For share saved screenshots.
+    - mKey: NSPhotoLibraryAddUsageDescription
+      mValue: For save screenshots.
+  mNativeApisSettings:
+    mIsMediaEnabled: 0
+    mMediaSettings:
+      mAndroidPermissions:
+      - mElementName: uses-permission
+        mValue: android.permission.WRITE_EXTERNAL_STORAGE
+      - mElementName: uses-feature
+        mValue: android.hardware.camera
+      mIOSInfoPlistKeys:
+      - mKey: NSPhotoLibraryUsageDescription
+        mValue: '[Your usage description]'
+      - mKey: NSPhotoLibraryAddUsageDescription
+        mValue: '[Your usage description]'
+      - mKey: NSCameraUsageDescription
+        mValue: '[Your usage description]'
+      - mKey: NSMicrophoneUsageDescription
+        mValue: '[Your usage description]'
+    mIsContactsEnabled: 0
+    mContactsSettings:
+      mAndroidPermissions:
+      - mElementName: uses-permission
+        mValue: android.permission.WRITE_CONTACTS
+      - mElementName: uses-permission
+        mValue: android.permission.READ_CONTACTS
+      mIOSInfoPlistKeys:
+      - mKey: NSContactsUsageDescription
+        mValue: '[Your usage description]'
+  mRuntimeAutoInitialization: 1
+  mIsAdModuleEnable: 1
+  mIsIAPModuleEnable: 1
+  mIsGameServiceModuleEnable: 0
+  mIsNotificationModuleEnable: 1
+  mIsSharingModuleEnable: 1

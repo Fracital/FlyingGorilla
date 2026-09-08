@@ -1,0 +1,91 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e9620f8c34305754d8cc9a7e49e852d9, type: 3}
+  m_Name: Cards_ru
+  m_EditorClassIdentifier:
+  m_LocaleId:
+    m_Code: ru
+  m_SharedData: {fileID: 11400000, guid: e71e1373f4d6ebc4ba9bd29026de0c14, type: 2}
+  m_Metadata:
+    m_Items: []
+  m_TableData:
+  - m_Id: 1317710848000
+    m_Localized: Убрать рекламу
+    m_Metadata:
+      m_Items: []
+  - m_Id: 1391421546496
+    m_Localized: Удалите все объявления.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 1394307227648
+    m_Localized: Золото x2.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 1397830443008
+    m_Localized: Удваивается количество у вас есть.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 1409964564480
+    m_Localized: Diamond X2.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 302689280000
+    m_Localized: Удваивается количество у вас алмазов.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 302693474304
+    m_Localized: Банановое значение
+    m_Metadata:
+      m_Items: []
+  - m_Id: 302693474305
+    m_Localized: Вы получаете больше золота, когда получаете банан.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 302693474306
+    m_Localized: Лотерейный уровень
+    m_Metadata:
+      m_Items: []
+  - m_Id: 302693474307
+    m_Localized: Хорошая машина лотереи будет доступна.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 13963105394688
+    m_Localized: Местный
+    m_Metadata:
+      m_Items: []
+  - m_Id: 13963109588992
+    m_Localized: Ценить
+    m_Metadata:
+      m_Items: []
+  - m_Id: 13963109588993
+    m_Localized: Укрытие
+    m_Metadata:
+      m_Items: []
+  - m_Id: 14327703658496
+    m_Localized: Постоянный
+    m_Metadata:
+      m_Items: []
+  - m_Id: 15891898032128
+    m_Localized: Расходные
+    m_Metadata:
+      m_Items: []
+  - m_Id: 12373856416161792
+    m_Localized: Сундук с сокровищами
+    m_Metadata:
+      m_Items: []
+  - m_Id: 12374289251557376
+    m_Localized: Open the treasure chest to get a rare item!
+    m_Metadata:
+      m_Items: []
+  references:
+    version: 2
+    RefIds: []

@@ -1,0 +1,120 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 5b11a58205ec3474ca216360e9fa74a8, type: 3}
+  m_Name: New Table Shared Data
+  m_EditorClassIdentifier:
+  m_TableCollectionName: New Table
+  m_TableCollectionNameGuidString: 3ba4a94cfe51e3144a8146da0fa84ab9
+  m_Entries:
+  - m_Id: 1738722500608
+    m_Key: level_clear_message
+    m_Metadata:
+      m_Items: []
+  - m_Id: 19656239734784
+    m_Key: bananarush_clear_message
+    m_Metadata:
+      m_Items: []
+  - m_Id: 26647511162880
+    m_Key: vibration
+    m_Metadata:
+      m_Items: []
+  - m_Id: 27079369285632
+    m_Key: join_discord
+    m_Metadata:
+      m_Items: []
+  - m_Id: 26845364871168
+    m_Key: sound_effect
+    m_Metadata:
+      m_Items: []
+  - m_Id: 26970300604416
+    m_Key: restore_purchases
+    m_Metadata:
+      m_Items: []
+  - m_Id: 26537029001216
+    m_Key: nice_graphics
+    m_Metadata:
+      m_Items: []
+  - m_Id: 26766025416704
+    m_Key: bgm
+    m_Metadata:
+      m_Items: []
+  - m_Id: 348753448919040
+    m_Key: level_up
+    m_Metadata:
+      m_Items: []
+  - m_Id: 348202560643072
+    m_Key: success_rate
+    m_Metadata:
+      m_Items: []
+  - m_Id: 346988884254720
+    m_Key: GorillaSkinSelect/SkinSelectUI/Upgrade Popup/Panel/Content/Fail Description Text
+    m_Metadata:
+      m_Items: []
+  - m_Id: 350584518467584
+    m_Key: remove_ads
+    m_Metadata:
+      m_Items: []
+  - m_Id: 398635882766336
+    m_Key: No
+    m_Metadata:
+      m_Items: []
+  - m_Id: 638838710984704
+    m_Key: Failed
+    m_Metadata:
+      m_Items: []
+  - m_Id: 639044185743360
+    m_Key: Congratulations
+    m_Metadata:
+      m_Items: []
+  - m_Id: 797558736674816
+    m_Key: Score
+    m_Metadata:
+      m_Items: []
+  - m_Id: 797641943277568
+    m_Key: DailyRanking
+    m_Metadata:
+      m_Items: []
+  - m_Id: 16364599136739328
+    m_Key: Consume
+    m_Metadata:
+      m_Items: []
+  - m_Id: 17811531520532480
+    m_Key: you_got
+    m_Metadata:
+      m_Items: []
+  - m_Id: 20919968919969792
+    m_Key: tap_to_move
+    m_Metadata:
+      m_Items: []
+  - m_Id: 38763773622738944
+    m_Key: Yes
+    m_Metadata:
+      m_Items: []
+  - m_Id: 62377984479191040
+    m_Key: Claim
+    m_Metadata:
+      m_Items: []
+  - m_Id: 62378115597328384
+    m_Key: NO THANKS
+    m_Metadata:
+      m_Items: []
+  m_Metadata:
+    m_Items: []
+  m_KeyGenerator:
+    rid: 2485895859996721313
+  references:
+    version: 2
+    RefIds:
+    - rid: 2485895859996721313
+      type: {class: DistributedUIDGenerator, ns: UnityEngine.Localization.Tables, asm: Unity.Localization}
+      data:
+        m_CustomEpoch: 1635425638177

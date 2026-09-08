@@ -1,0 +1,55 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e9620f8c34305754d8cc9a7e49e852d9, type: 3}
+  m_Name: Tutorial_en
+  m_EditorClassIdentifier:
+  m_LocaleId:
+    m_Code: en
+  m_SharedData: {fileID: 11400000, guid: 6a49c8131029dfc4885ec054d24fff21, type: 2}
+  m_Metadata:
+    m_Items: []
+  m_TableData:
+  - m_Id: 1461458034688
+    m_Localized: Lottery machines are now available.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 1574221897728
+    m_Localized: Diamonds can be earned through the lottery machine. You can increase the gold you get when you get bananas.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 1720867348480
+    m_Localized: An endless mode is now available.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 1992612110336
+    m_Localized: In endless mode, you can compete with people from all over the world in the rankings.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 2038615236608
+    m_Localized: Cards are now available.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 2115236782080
+    m_Localized: You can view and use the cards you have in your possession.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 2155623735296
+    m_Localized: You can now change your skin.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 2224141885440
+    m_Localized: You can use diamonds to get new skins.
+    m_Metadata:
+      m_Items: []
+  references:
+    version: 2
+    RefIds: []

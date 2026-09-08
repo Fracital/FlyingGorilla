@@ -1,0 +1,47 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 28b8279841e6aaf452e0a7bb7b7bafa8, type: 3}
+  m_Name: BananaRushStageObjects
+  m_EditorClassIdentifier:
+  nullChunk: {fileID: 1709254077376921, guid: 21e53eb965b73d24d92d3cef77114fe6, type: 2}
+  goalChunk: {fileID: 1709254077376921, guid: cf14b0637e95890479dbe0f3b5c79cf0, type: 2}
+  seedStageRandomPartPrefabs:
+  - {fileID: 1709254077376921, guid: acd20572f7a645c4e812020bb91ec4f7, type: 2}
+  - {fileID: 1709254077376921, guid: acd20572f7a645c4e812020bb91ec4f7, type: 2}
+  - {fileID: 1709254077376921, guid: acd20572f7a645c4e812020bb91ec4f7, type: 2}
+  - {fileID: 1709254077376921, guid: acd20572f7a645c4e812020bb91ec4f7, type: 2}
+  - {fileID: 1709254077376921, guid: acd20572f7a645c4e812020bb91ec4f7, type: 2}
+  endlessStagePartPrefabs:
+  - {fileID: 1709254077376921, guid: 377a3c2c1dffbe84284bd10fdeb1bd11, type: 2}
+  - {fileID: 1709254077376921, guid: 4c6c99b88ccf43a41a8066032bb0b0df, type: 2}
+  - {fileID: 1709254077376921, guid: 94eaaaa7bad16bf41926381f5897db1a, type: 2}
+  - {fileID: 1709254077376921, guid: ab89025f1b5378f4ab8630e76c407d6e, type: 2}
+  - {fileID: 1709254077376921, guid: 0dd04b46019599b44b0c4b8d08ef96bb, type: 2}
+  - {fileID: 1709254077376921, guid: edb8b3c10a0a83b43bf874ca79a63b3d, type: 2}
+  - {fileID: 1709254077376921, guid: 96f1a538f608dad489a49a7fb283f9c3, type: 2}
+  - {fileID: 1709254077376921, guid: 2f54bb22c5fd5c24da6646dfaa2ed857, type: 2}
+  - {fileID: 1709254077376921, guid: 9f7c885550483394d95597c93a010fa7, type: 2}
+  - {fileID: 1709254077376921, guid: 614405d46bce6d34988f8a824b2f5bc7, type: 2}
+  - {fileID: 1709254077376921, guid: 4ceb44576a1078945b1ebd2f2ae04d12, type: 2}
+  - {fileID: 1709254077376921, guid: 70623d74d18603648a7a77fd989156d0, type: 2}
+  - {fileID: 1709254077376921, guid: fcb21e5490dbad04880f32bfe3794bf7, type: 2}
+  - {fileID: 1709254077376921, guid: 1016dfd53bb708143b4dd7d47bcac209, type: 2}
+  - {fileID: 1709254077376921, guid: 04318e28131148c4eb26380892a44487, type: 2}
+  - {fileID: 1709254077376921, guid: ceebb12c8e6b0e4438a6a8b66316aa4c, type: 2}
+  stageBackgrounds:
+  - {fileID: 1709254077376921, guid: 99bde9fb163ead349a4c54e19f5bc7e4, type: 2}
+  - {fileID: 1709254077376921, guid: 79bbada581f2e8f4f93734bbe8495daa, type: 2}
+  - {fileID: 1709254077376921, guid: e17e4ee792ec97243a9a737780009157, type: 2}
+  - {fileID: 1709254077376921, guid: ad199984929c75546b9801765c3f9b48, type: 2}
+  - {fileID: 1709254077376921, guid: cb79f2da760c0094da4ff957a466faef, type: 2}
+  - {fileID: 1709254077376921, guid: 73cae2e4f807ab44b9caf4b8dce109c1, type: 2}
+  badBackground: {fileID: 1709254077376921, guid: 5301385ed0645384b84939ba9390f322, type: 2}

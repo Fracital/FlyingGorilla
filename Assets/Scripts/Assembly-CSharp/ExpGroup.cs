@@ -1,0 +1,43 @@
+using System;
+using DG.Tweening;
+using DG.Tweening.Core;
+using TMPro;
+using UnityEngine.UI;
+
+public class ExpGroup : UIView
+{
+	public TextMeshProUGUI lvText;
+
+	public TextMeshProUGUI expText;
+
+	public Image fillImage;
+
+	public void SetUi(int lv, int currentExp, int requireExp)
+	{
+		lvText.text = ((lv > 0) ? $"<size=80%>Lv</size>{lv}" : "");
+		expText.text = $"{currentExp}/{requireExp}";
+		// v3.10 bug: requireExp is never checked for zero, so fillAmount can receive Infinity/NaN.
+		fillImage.fillAmount = (float)currentExp / (float)requireExp;
+	}
+
+	public void EarnExpAnimation(int lv, int previousExp, int newExp, int requireExp)
+	{
+		SetUi(lv, previousExp, requireExp);
+		DOTween.To((DOSetter<float>)delegate(float v)
+		{
+			expText.text = $"{(int)Math.Round(v)}/{requireExp}";
+		}, (float)previousExp, (float)newExp, 1f);
+		fillImage.DOFillAmount((float)newExp / (float)requireExp, 1f);
+	}
+
+	public void ShowExpAndHide(int lv, int previousExp, int newExp, int requireExp)
+	{
+		Show();
+		SetUi(lv, previousExp, requireExp);
+		DOVirtual.DelayedCall(0.2f, delegate
+		{
+			EarnExpAnimation(lv, previousExp, newExp, requireExp);
+		});
+		DOVirtual.DelayedCall(3f, Hide);
+	}
+}

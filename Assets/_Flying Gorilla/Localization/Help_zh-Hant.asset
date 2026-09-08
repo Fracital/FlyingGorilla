@@ -1,0 +1,43 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e9620f8c34305754d8cc9a7e49e852d9, type: 3}
+  m_Name: Help_zh-Hant
+  m_EditorClassIdentifier:
+  m_LocaleId:
+    m_Code: zh-Hant
+  m_SharedData: {fileID: 11400000, guid: b0e3df99794193449a18a5945d6edbea, type: 2}
+  m_Metadata:
+    m_Items: []
+  m_TableData:
+  - m_Id: 253179715584
+    m_Localized: G只能用於彩票機。
+    m_Metadata:
+      m_Items: []
+  - m_Id: 4105761185792
+    m_Localized: 如果你達到了每天的成績，你將獲得一個很好的項目。
+    m_Metadata:
+      m_Items: []
+  - m_Id: 4152909357056
+    m_Localized: 如果你遇到任何問題，請在評論中報告。
+    m_Metadata:
+      m_Items: []
+  - m_Id: 2122310659072000
+    m_Localized: 彩票機讓你在遊戲中每收集一個香蕉就能獲得更多的硬幣。
+    m_Metadata:
+      m_Items: []
+  - m_Id: 2125214468005888
+    m_Localized: 鑽石可以通過從彩票轉盤上得到一個白球來獲得。
+    m_Metadata:
+      m_Items: []
+  references:
+    version: 2
+    RefIds: []

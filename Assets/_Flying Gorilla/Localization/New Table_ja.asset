@@ -1,0 +1,121 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e9620f8c34305754d8cc9a7e49e852d9, type: 3}
+  m_Name: New Table_ja
+  m_EditorClassIdentifier:
+  m_LocaleId:
+    m_Code: ja
+  m_SharedData: {fileID: 11400000, guid: 3ba4a94cfe51e3144a8146da0fa84ab9, type: 2}
+  m_Metadata:
+    m_Items:
+    - rid: 4212872677406015918
+  m_TableData:
+  - m_Id: 1738722500608
+    m_Localized: "レベル {stageClearView.level}\nクリア!"
+    m_Metadata:
+      m_Items:
+      - rid: 4212872677406015918
+  - m_Id: 19656239734784
+    m_Localized: "バナナラッシュ\nクリア！"
+    m_Metadata:
+      m_Items: []
+  - m_Id: 26537029001216
+    m_Localized: 素敵なグラフィック
+    m_Metadata:
+      m_Items: []
+  - m_Id: 26647511162880
+    m_Localized: 振動
+    m_Metadata:
+      m_Items: []
+  - m_Id: 26766025416704
+    m_Localized: 音楽
+    m_Metadata:
+      m_Items: []
+  - m_Id: 26845364871168
+    m_Localized: 効果音
+    m_Metadata:
+      m_Items: []
+  - m_Id: 26970300604416
+    m_Localized: 購入を復元
+    m_Metadata:
+      m_Items: []
+  - m_Id: 27079369285632
+    m_Localized: Discordに参加
+    m_Metadata:
+      m_Items: []
+  - m_Id: 346988884254720
+    m_Localized: 失敗するとゴリラのレベルが下がります。
+    m_Metadata:
+      m_Items: []
+  - m_Id: 348202560643072
+    m_Localized: 成功率
+    m_Metadata:
+      m_Items: []
+  - m_Id: 348753448919040
+    m_Localized: レベルアップ
+    m_Metadata:
+      m_Items: []
+  - m_Id: 350584518467584
+    m_Localized: 広告を削除
+    m_Metadata:
+      m_Items: []
+  - m_Id: 398635882766336
+    m_Localized: いいえ
+    m_Metadata:
+      m_Items: []
+  - m_Id: 638838710984704
+    m_Localized: 失敗
+    m_Metadata:
+      m_Items: []
+  - m_Id: 639044185743360
+    m_Localized: おめでとう！
+    m_Metadata:
+      m_Items: []
+  - m_Id: 797558736674816
+    m_Localized: スコア
+    m_Metadata:
+      m_Items: []
+  - m_Id: 797641943277568
+    m_Localized: ランキング
+    m_Metadata:
+      m_Items: []
+  - m_Id: 16364599136739328
+    m_Localized: 消費する
+    m_Metadata:
+      m_Items: []
+  - m_Id: 17811531520532480
+    m_Localized: あなたが得た：
+    m_Metadata:
+      m_Items: []
+  - m_Id: 20919968919969792
+    m_Localized: Tap to move
+    m_Metadata:
+      m_Items: []
+  - m_Id: 38763773622738944
+    m_Localized: はい
+    m_Metadata:
+      m_Items: []
+  - m_Id: 62377984479191040
+    m_Localized: 受け取る
+    m_Metadata:
+      m_Items: []
+  - m_Id: 62378115597328384
+    m_Localized: 結構です
+    m_Metadata:
+      m_Items: []
+  references:
+    version: 2
+    RefIds:
+    - rid: 4212872677406015918
+      type: {class: SmartFormatTag, ns: UnityEngine.Localization.Metadata, asm: Unity.Localization}
+      data:
+        m_Entries: 00e0efd394010000

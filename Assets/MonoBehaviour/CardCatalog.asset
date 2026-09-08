@@ -1,0 +1,274 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 45c6207787d6f4e0d6b76beb1672a53b, type: 3}
+  m_Name: CardCatalog
+  m_EditorClassIdentifier:
+  cardCatalogAsset:
+  - cardId:
+    rank: 0
+    isConsumable: 0
+    title:
+      m_TableReference:
+        m_TableCollectionName:
+      m_TableEntryReference:
+        m_KeyId: 0
+        m_Key:
+      m_FallbackState: 0
+      m_WaitForCompletion: 0
+      m_LocalVariables: []
+    description:
+      m_TableReference:
+        m_TableCollectionName:
+      m_TableEntryReference:
+        m_KeyId: 0
+        m_Key:
+      m_FallbackState: 0
+      m_WaitForCompletion: 0
+      m_LocalVariables: []
+    typeText:
+      m_TableReference:
+        m_TableCollectionName: GUID:e71e1373f4d6ebc4ba9bd29026de0c14
+      m_TableEntryReference:
+        m_KeyId: 14327703658496
+        m_Key:
+      m_FallbackState: 0
+      m_WaitForCompletion: 0
+      m_LocalVariables: []
+    iconImage: {fileID: 21300000, guid: e71232f3ada2ca149ba63e6a1e58fc55, type: 2}
+    valueText:
+  - cardId: jp.pinbit.flygorilla.remove_ads_pf
+    rank: 5
+    isConsumable: 0
+    title:
+      m_TableReference:
+        m_TableCollectionName: GUID:e71e1373f4d6ebc4ba9bd29026de0c14
+      m_TableEntryReference:
+        m_KeyId: 1317710848000
+        m_Key:
+      m_FallbackState: 0
+      m_WaitForCompletion: 0
+      m_LocalVariables: []
+    description:
+      m_TableReference:
+        m_TableCollectionName: GUID:e71e1373f4d6ebc4ba9bd29026de0c14
+      m_TableEntryReference:
+        m_KeyId: 1391421546496
+        m_Key:
+      m_FallbackState: 0
+      m_WaitForCompletion: 0
+      m_LocalVariables: []
+    typeText:
+      m_TableReference:
+        m_TableCollectionName: GUID:e71e1373f4d6ebc4ba9bd29026de0c14
+      m_TableEntryReference:
+        m_KeyId: 1317710848000
+        m_Key:
+      m_FallbackState: 0
+      m_WaitForCompletion: 0
+      m_LocalVariables: []
+    iconImage: {fileID: 21300000, guid: 939868d95a9d9af47b27fda1bfed4432, type: 2}
+    valueText:
+  - cardId: lottery_machine_tier
+    rank: 1
+    isConsumable: 0
+    title:
+      m_TableReference:
+        m_TableCollectionName: GUID:e71e1373f4d6ebc4ba9bd29026de0c14
+      m_TableEntryReference:
+        m_KeyId: 302693474306
+        m_Key:
+      m_FallbackState: 0
+      m_WaitForCompletion: 0
+      m_LocalVariables: []
+    description:
+      m_TableReference:
+        m_TableCollectionName: GUID:e71e1373f4d6ebc4ba9bd29026de0c14
+      m_TableEntryReference:
+        m_KeyId: 302693474307
+        m_Key:
+      m_FallbackState: 0
+      m_WaitForCompletion: 0
+      m_LocalVariables: []
+    typeText:
+      m_TableReference:
+        m_TableCollectionName: GUID:e71e1373f4d6ebc4ba9bd29026de0c14
+      m_TableEntryReference:
+        m_KeyId: 13963105394688
+        m_Key:
+      m_FallbackState: 0
+      m_WaitForCompletion: 0
+      m_LocalVariables: []
+    iconImage: {fileID: 21300000, guid: 38716f3038526824db8a438ea9d9a027, type: 2}
+    valueText:
+  - cardId: banana_value
+    rank: 1
+    isConsumable: 0
+    title:
+      m_TableReference:
+        m_TableCollectionName: GUID:e71e1373f4d6ebc4ba9bd29026de0c14
+      m_TableEntryReference:
+        m_KeyId: 302693474304
+        m_Key:
+      m_FallbackState: 0
+      m_WaitForCompletion: 0
+      m_LocalVariables: []
+    description:
+      m_TableReference:
+        m_TableCollectionName: GUID:e71e1373f4d6ebc4ba9bd29026de0c14
+      m_TableEntryReference:
+        m_KeyId: 302693474305
+        m_Key:
+      m_FallbackState: 0
+      m_WaitForCompletion: 0
+      m_LocalVariables: []
+    typeText:
+      m_TableReference:
+        m_TableCollectionName: GUID:e71e1373f4d6ebc4ba9bd29026de0c14
+      m_TableEntryReference:
+        m_KeyId: 13963109588992
+        m_Key:
+      m_FallbackState: 0
+      m_WaitForCompletion: 0
+      m_LocalVariables: []
+    iconImage: {fileID: 21300000, guid: 6acb7ad804039f746b1a361b319a1845, type: 2}
+    valueText: +1
+  - cardId:
+    rank: 0
+    isConsumable: 0
+    title:
+      m_TableReference:
+        m_TableCollectionName:
+      m_TableEntryReference:
+        m_KeyId: 0
+        m_Key:
+      m_FallbackState: 0
+      m_WaitForCompletion: 0
+      m_LocalVariables: []
+    description:
+      m_TableReference:
+        m_TableCollectionName:
+      m_TableEntryReference:
+        m_KeyId: 0
+        m_Key:
+      m_FallbackState: 0
+      m_WaitForCompletion: 0
+      m_LocalVariables: []
+    typeText:
+      m_TableReference:
+        m_TableCollectionName: GUID:e71e1373f4d6ebc4ba9bd29026de0c14
+      m_TableEntryReference:
+        m_KeyId: 15891898032128
+        m_Key:
+      m_FallbackState: 0
+      m_WaitForCompletion: 0
+      m_LocalVariables: []
+    iconImage: {fileID: 21300000, guid: e0c0689b6fe9090438c92e8bd5904abc, type: 2}
+    valueText:
+  - cardId: gold_x2
+    rank: 2
+    isConsumable: 1
+    title:
+      m_TableReference:
+        m_TableCollectionName: GUID:e71e1373f4d6ebc4ba9bd29026de0c14
+      m_TableEntryReference:
+        m_KeyId: 1394307227648
+        m_Key:
+      m_FallbackState: 0
+      m_WaitForCompletion: 0
+      m_LocalVariables: []
+    description:
+      m_TableReference:
+        m_TableCollectionName: GUID:e71e1373f4d6ebc4ba9bd29026de0c14
+      m_TableEntryReference:
+        m_KeyId: 1397830443008
+        m_Key:
+      m_FallbackState: 0
+      m_WaitForCompletion: 0
+      m_LocalVariables: []
+    typeText:
+      m_TableReference:
+        m_TableCollectionName: GUID:e71e1373f4d6ebc4ba9bd29026de0c14
+      m_TableEntryReference:
+        m_KeyId: 13963109588993
+        m_Key:
+      m_FallbackState: 0
+      m_WaitForCompletion: 0
+      m_LocalVariables: []
+    iconImage: {fileID: 21300000, guid: 991e07beaf09ce246a24f9802d0c9bca, type: 2}
+    valueText: x2
+  - cardId: diamond_x2
+    rank: 2
+    isConsumable: 1
+    title:
+      m_TableReference:
+        m_TableCollectionName: GUID:e71e1373f4d6ebc4ba9bd29026de0c14
+      m_TableEntryReference:
+        m_KeyId: 1409964564480
+        m_Key:
+      m_FallbackState: 0
+      m_WaitForCompletion: 0
+      m_LocalVariables: []
+    description:
+      m_TableReference:
+        m_TableCollectionName: GUID:e71e1373f4d6ebc4ba9bd29026de0c14
+      m_TableEntryReference:
+        m_KeyId: 302689280000
+        m_Key:
+      m_FallbackState: 0
+      m_WaitForCompletion: 0
+      m_LocalVariables: []
+    typeText:
+      m_TableReference:
+        m_TableCollectionName: GUID:e71e1373f4d6ebc4ba9bd29026de0c14
+      m_TableEntryReference:
+        m_KeyId: 13963109588993
+        m_Key:
+      m_FallbackState: 0
+      m_WaitForCompletion: 0
+      m_LocalVariables: []
+    iconImage: {fileID: 21300000, guid: 40db6d0ee741bda479e6eb261376aec0, type: 2}
+    valueText: x2
+  - cardId: chest_0
+    rank: 2
+    isConsumable: 1
+    title:
+      m_TableReference:
+        m_TableCollectionName: GUID:e71e1373f4d6ebc4ba9bd29026de0c14
+      m_TableEntryReference:
+        m_KeyId: 12373856416161792
+        m_Key:
+      m_FallbackState: 0
+      m_WaitForCompletion: 0
+      m_LocalVariables: []
+    description:
+      m_TableReference:
+        m_TableCollectionName: GUID:e71e1373f4d6ebc4ba9bd29026de0c14
+      m_TableEntryReference:
+        m_KeyId: 12374289251557376
+        m_Key:
+      m_FallbackState: 0
+      m_WaitForCompletion: 0
+      m_LocalVariables: []
+    typeText:
+      m_TableReference:
+        m_TableCollectionName: GUID:e71e1373f4d6ebc4ba9bd29026de0c14
+      m_TableEntryReference:
+        m_KeyId: 12373856416161792
+        m_Key:
+      m_FallbackState: 0
+      m_WaitForCompletion: 0
+      m_LocalVariables: []
+    iconImage: {fileID: 21300000, guid: 0135a381165f43d40a54012fde394780, type: 2}
+    valueText:
+  references:
+    version: 2
+    RefIds: []

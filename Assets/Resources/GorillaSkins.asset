@@ -1,0 +1,403 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7cd3cec8d35ba256edc2e445a52ff55a, type: 3}
+  m_Name: GorillaSkins
+  m_EditorClassIdentifier:
+  baseMale: {fileID: 1709254077376921, guid: e84d47a856094824ba15e07ad1082aa7, type: 2}
+  gorillaSkinsAsset:
+  - id: 0
+    rarity: 0
+    skinMaterial: {fileID: 2100000, guid: 3bf292ab2b7912945b6f6a0ef645b186, type: 2}
+    getWay: 4
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 0
+      power: 0.5
+  - id: 1
+    rarity: 1
+    skinMaterial: {fileID: 2100000, guid: 9f939da16a221c340808ef0130026874, type: 2}
+    getWay: 1
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 1
+      power: 2
+  - id: 2
+    rarity: 1
+    skinMaterial: {fileID: 2100000, guid: 2458ddbd65cbcf744b83ad4d5e0761ae, type: 2}
+    getWay: 1
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 1
+      power: 0.5
+  - id: 3
+    rarity: 4
+    skinMaterial: {fileID: 2100000, guid: 807f8554d4baeea4bb4a9044a4a6ab1a, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 3
+      power: 1
+  - id: 4
+    rarity: 1
+    skinMaterial: {fileID: 2100000, guid: 0dfcb71cb815b344aab8af0cf6bc6a7f, type: 2}
+    getWay: 1
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 3
+      power: 1
+  - id: 5
+    rarity: 1
+    skinMaterial: {fileID: 2100000, guid: 4b545fb03723ff64abb7b9c7e7cb2e92, type: 2}
+    getWay: 1
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 0
+      power: 1
+  - id: 6
+    rarity: 1
+    skinMaterial: {fileID: 2100000, guid: 8ffc9529de0af6f49968bc8b0a469c9e, type: 2}
+    getWay: 2
+    requireValue: 7
+    isHuman: 0
+    ability:
+      type: 2
+      power: 0.1
+  - id: 7
+    rarity: 2
+    skinMaterial: {fileID: 2100000, guid: d681042baff35d14286f2e9de79b7fba, type: 2}
+    getWay: 2
+    requireValue: 24
+    isHuman: 0
+    ability:
+      type: 4
+      power: 1
+  - id: 8
+    rarity: 2
+    skinMaterial: {fileID: 2100000, guid: 940704b97d7443243842fd9f6b739437, type: 2}
+    getWay: 2
+    requireValue: 50
+    isHuman: 0
+    ability:
+      type: 3
+      power: 1
+  - id: 9
+    rarity: 3
+    skinMaterial: {fileID: 2100000, guid: 43316d875020f6c4fb40c8f72f725734, type: 2}
+    getWay: 2
+    requireValue: 100
+    isHuman: 0
+    ability:
+      type: 3
+      power: 1.5
+  - id: 10
+    rarity: 4
+    skinMaterial: {fileID: 2100000, guid: ab521060b7ba46a44a0ca985fcbd7325, type: 2}
+    getWay: 2
+    requireValue: 200
+    isHuman: 0
+    ability:
+      type: 3
+      power: 1
+  - id: 11
+    rarity: 2
+    skinMaterial: {fileID: 2100000, guid: d16fb84cb8b69b047bed2d73f892f687, type: 2}
+    getWay: 3
+    requireValue: 50
+    isHuman: 0
+    ability:
+      type: 3
+      power: 1
+  - id: 12
+    rarity: 2
+    skinMaterial: {fileID: 2100000, guid: 90bf4226e311a17458d12b1e06fbd00f, type: 2}
+    getWay: 3
+    requireValue: 500
+    isHuman: 0
+    ability:
+      type: 0
+      power: 0.4
+  - id: 13
+    rarity: 3
+    skinMaterial: {fileID: 2100000, guid: 982a91c7484d76a478384fd798d5cae2, type: 2}
+    getWay: 3
+    requireValue: 1000
+    isHuman: 0
+    ability:
+      type: 0
+      power: 0.5
+  - id: 14
+    rarity: 4
+    skinMaterial: {fileID: 2100000, guid: 3610898a8c7ec0e49ac1af2594617eb5, type: 2}
+    getWay: 3
+    requireValue: 5000
+    isHuman: 0
+    ability:
+      type: 0
+      power: 1
+  - id: 15
+    rarity: 1
+    skinMaterial: {fileID: 2100000, guid: 678ea387d845c9044802d8f8fa0d6e28, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 0
+      power: 0.8
+  - id: 16
+    rarity: 1
+    skinMaterial: {fileID: 2100000, guid: 08eb9236291427d498b337d67cf2ae9c, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 0
+      power: 0.4
+  - id: 17
+    rarity: 1
+    skinMaterial: {fileID: 2100000, guid: 752e104f1ef31934b859eb54270b313d, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 0
+      power: 0.6
+  - id: 18
+    rarity: 0
+    skinMaterial: {fileID: 2100000, guid: 08519e38be50733409e9f753bdc13d9e, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 0
+      power: 1
+  - id: 19
+    rarity: 1
+    skinMaterial: {fileID: 2100000, guid: 3676f6b6799bef540b7818b0166f800c, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 1
+      power: 1
+  - id: 20
+    rarity: 1
+    skinMaterial: {fileID: 2100000, guid: a1ccbfec008d92044894c60bdb8e7153, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 1
+      power: 0
+  - id: 21
+    rarity: 1
+    skinMaterial: {fileID: 2100000, guid: aa476311a970f1a49ac45e386eaca5cb, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 1
+      power: 0
+  - id: 22
+    rarity: 1
+    skinMaterial: {fileID: 2100000, guid: fee02484db181aa449d5d75b5c165b25, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 1
+      power: 1
+  - id: 23
+    rarity: 1
+    skinMaterial: {fileID: 2100000, guid: 0af1c7cc5012a2f4b84202a623b860ac, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 2
+      power: 1
+  - id: 24
+    rarity: 4
+    skinMaterial: {fileID: 2100000, guid: 1b6de47e4f6870a4f847f4b4747877a0, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 2
+      power: 2
+  - id: 25
+    rarity: 1
+    skinMaterial: {fileID: 2100000, guid: b5b5586140188cc40b9e66237f383782, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 2
+      power: 0.3
+  - id: 26
+    rarity: 1
+    skinMaterial: {fileID: 2100000, guid: 963c7ced94a7e3b40850fc05325c297e, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 2
+      power: 0.4
+  - id: 27
+    rarity: 1
+    skinMaterial: {fileID: 2100000, guid: 0e011d058d8b8a44688d13b6c2ff0d83, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 3
+      power: 1
+  - id: 28
+    rarity: 1
+    skinMaterial: {fileID: 2100000, guid: 067e6a94f9b93f244a47263f92909084, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 3
+      power: 2
+  - id: 29
+    rarity: 2
+    skinMaterial: {fileID: 2100000, guid: 794d17eb914aa7a4d82c1cfbadcd554e, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 3
+      power: 3
+  - id: 30
+    rarity: 3
+    skinMaterial: {fileID: 2100000, guid: 06f6cdc199c596f4fb50ca6d7a9912e9, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 4
+      power: 1
+  - id: 31
+    rarity: 1
+    skinMaterial: {fileID: 2100000, guid: 613da7b608d1a9941a414d9116727eae, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 4
+      power: 0.2
+  - id: 32
+    rarity: 1
+    skinMaterial: {fileID: 2100000, guid: a874a00ca59481244a3d8866973551d2, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 4
+      power: 1
+  - id: 33
+    rarity: 3
+    skinMaterial: {fileID: 2100000, guid: ad34f6ab515c4794abeb6f90fcc5c571, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 4
+      power: 0.5
+  - id: 34
+    rarity: 1
+    skinMaterial: {fileID: 2100000, guid: f14135dda0aaeea459fdd033dc36387a, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 2
+      power: 0.1
+  - id: 35
+    rarity: 1
+    skinMaterial: {fileID: 2100000, guid: 84ed6a110246db444bedd4210deddfd4, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 3
+      power: 1
+  - id: 36
+    rarity: 1
+    skinMaterial: {fileID: 2100000, guid: b7383fc220a6da040a4759ee472c6f6f, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 1
+      power: 1
+  - id: 37
+    rarity: 3
+    skinMaterial: {fileID: 2100000, guid: 05d78148e0367014586f94586da00a47, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 3
+      power: 1
+  - id: 38
+    rarity: 2
+    skinMaterial: {fileID: 2100000, guid: f63ae9552101d68478504be2edca5c44, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 4
+      power: 1
+  - id: 39
+    rarity: 2
+    skinMaterial: {fileID: 2100000, guid: 64b41fcaef8b976449a4f5d607d9d4c0, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 3
+      power: 1
+  - id: 40
+    rarity: 2
+    skinMaterial: {fileID: 2100000, guid: da6804d59ca512e46a06fab4182d52be, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 4
+      power: 4
+  - id: 41
+    rarity: 4
+    skinMaterial: {fileID: 2100000, guid: c3f5df6786f32b643ac9c2a15f5b405e, type: 2}
+    getWay: 0
+    requireValue: 4
+    isHuman: 0
+    ability:
+      type: 4
+      power: 5
+  - id: -1
+    rarity: 4
+    skinMaterial: {fileID: 2100000, guid: 9c48fa8e263483b41b99d668e550f948, type: 2}
+    getWay: 0
+    requireValue: 0
+    isHuman: 1
+    ability:
+      type: 4
+      power: 5

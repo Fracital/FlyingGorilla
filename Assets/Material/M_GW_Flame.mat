@@ -1,0 +1,81 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: M_GW_Flame
+  m_Shader: {fileID: 4800000, guid: 55eda56e9341ff84798226288e23c3a7, type: 3}
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 0
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+      _MeshDistortWaveTexture:
+        m_Texture: {fileID: 2800000, guid: d7650e5a910a9d945abfdf7b47a1aac1, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+      _WingMainTexture:
+        m_Texture: {fileID: 2800000, guid: 04b1e4716b8472445a401872493eec60, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+      _WingSecondTexture:
+        m_Texture: {fileID: 2800000, guid: dbefa57a8e8a75b49bd7b91a5ee44d58, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: {}
+    m_Floats:
+      _AlphaClip: 0
+      _AlphaFalloff: 1
+      _AlphaIntensity: 1.2
+      _AlphaInwardSharpen: 0
+      _AlphaOutwardSharpen: 0
+      _Blend: 0
+      _BumpScale: 1
+      _Cull: 2
+      _Cutoff: 0.5
+      _DstBlend: 0
+      _EnvironmentReflections: 1
+      _GlossMapScale: 0
+      _Glossiness: 0
+      _GlossyReflections: 0
+      _InvFade: 1
+      _LightExposure: 1
+      _LightIntensity: 11.4
+      _MainTextureSpeed: 1.5
+      _MeshWaveFrequency: 1
+      _MeshWaveOffsetIntensity: 1
+      _Metallic: 0
+      _OcclusionStrength: 1
+      _QueueOffset: 0
+      _ReceiveShadows: 1
+      _RootTipColorBlendFalloff: 2
+      _SecondTextureSpeed: 1
+      _Smoothness: 0.5
+      _SmoothnessTextureChannel: 0
+      _SpecularHighlights: 1
+      _SrcBlend: 1
+      _Surface: 0
+      _TextureXRepeat: 1
+      _WorkflowMode: 1
+      _ZWrite: 1
+    m_Colors:
+      _BaseColor: {r: 0.5, g: 0.5, b: 0.5, a: 1}
+      _Color: {r: 0.5, g: 0.5, b: 0.5, a: 1}
+      _EmissionColor: {r: 0, g: 0, b: 0, a: 1}
+      _GlobalOverlayColor: {r: 1, g: 1, b: 1, a: 0}
+      _MainColor: {r: 0.7924528, g: 0, b: 0, a: 0}
+      _RootColor: {r: 0, g: 0, b: 0, a: 0}
+      _SpecColor: {r: 0.19999996, g: 0.19999996, b: 0.19999996, a: 1}
+      _TintColor: {r: 0.5, g: 0.5, b: 0.5, a: 0.5}
+      _TipColor: {r: 0.7254902, g: 0.16390274, b: 0.015686292, a: 0}
+  m_BuildTextureStacks: []

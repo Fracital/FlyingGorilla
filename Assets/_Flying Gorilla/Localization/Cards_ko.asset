@@ -1,0 +1,91 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e9620f8c34305754d8cc9a7e49e852d9, type: 3}
+  m_Name: Cards_ko
+  m_EditorClassIdentifier:
+  m_LocaleId:
+    m_Code: ko
+  m_SharedData: {fileID: 11400000, guid: e71e1373f4d6ebc4ba9bd29026de0c14, type: 2}
+  m_Metadata:
+    m_Items: []
+  m_TableData:
+  - m_Id: 1317710848000
+    m_Localized: 광고를 제거하다
+    m_Metadata:
+      m_Items: []
+  - m_Id: 1391421546496
+    m_Localized: 모든 광고를 제거하십시오.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 1394307227648
+    m_Localized: 금 X2.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 1397830443008
+    m_Localized: 당신이 가지고있는 g의 양을 두 배로 웁니다.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 1409964564480
+    m_Localized: 다이아몬드 x2.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 302689280000
+    m_Localized: 가지고있는 다이아몬드의 양을 두 배로 늘리십시오.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 302693474304
+    m_Localized: 바나나 가치
+    m_Metadata:
+      m_Items: []
+  - m_Id: 302693474305
+    m_Localized: 바나나를 얻을 때 더 많은 금을 얻습니다.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 302693474306
+    m_Localized: 복권 계층
+    m_Metadata:
+      m_Items: []
+  - m_Id: 302693474307
+    m_Localized: 좋은 복권 기계가 가능합니다.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 13963105394688
+    m_Localized: 층
+    m_Metadata:
+      m_Items: []
+  - m_Id: 13963109588992
+    m_Localized: 값
+    m_Metadata:
+      m_Items: []
+  - m_Id: 13963109588993
+    m_Localized: 더블 블러
+    m_Metadata:
+      m_Items: []
+  - m_Id: 14327703658496
+    m_Localized: 영구적 인
+    m_Metadata:
+      m_Items: []
+  - m_Id: 15891898032128
+    m_Localized: 소모품
+    m_Metadata:
+      m_Items: []
+  - m_Id: 12373856416161792
+    m_Localized: Chest
+    m_Metadata:
+      m_Items: []
+  - m_Id: 12374289251557376
+    m_Localized: Open the treasure chest to get a rare item!
+    m_Metadata:
+      m_Items: []
+  references:
+    version: 2
+    RefIds: []

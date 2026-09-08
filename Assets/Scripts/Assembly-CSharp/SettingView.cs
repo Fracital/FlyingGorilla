@@ -1,0 +1,489 @@
+using MoreMountains.NiceVibrations;
+using TMPro;
+using UnityEngine;
+using UnityEngine.Events;
+using UnityEngine.UI;
+
+public class SettingView : UIView
+{
+	public Switch graphicSwitch;
+
+	public Switch vibrationSwitch;
+
+	public Switch tapToMoveSwitch;
+
+	// FPS SELECTOR (no v3.10 counterpart): optional inspector hookups for the
+	// target-framerate field. Both are built at runtime when left unassigned.
+	public InputField frameRateInput;
+
+	public TMP_InputField frameRateInputTmp;
+
+	// LEVEL EDITOR (no v3.10 counterpart): optional inspector hookups for the
+	// editable cleared-level field. Both are built at runtime when left unassigned.
+	public InputField levelInput;
+
+	public TMP_InputField levelInputTmp;
+
+	private bool _frameRateFieldReady;
+
+	private bool _levelFieldReady;
+
+	// LEVEL EDITOR GATE: the cleared-level row is a developer affordance, so it is
+	// only revealed when the display name is set to this value. Compared
+	// case-insensitively and trimmed, since the name field keeps whatever the
+	// on-screen keyboard produced.
+	private const string LevelEditorUnlockName = "Toucan";
+
+	// The cloned row GameObject, kept so the gate can show/hide it without rebuilding.
+	private GameObject _levelRow;
+
+	// The shipped display-name field, cached as the clone template. Captured by
+	// EnsureFrameRateField so EnsureLevelField clones the ORIGINAL row rather than
+	// the framerate row that was just added to the hierarchy.
+	private InputField _nameLegacy;
+
+	private TMP_InputField _nameTmp;
+
+	private void Start()
+	{
+		tapToMoveSwitch.onValueChanged.AddListener(SetTapToMove);
+		graphicSwitch.onValueChanged.AddListener(SetGraphic);
+		vibrationSwitch.onValueChanged.AddListener(SetVibration);
+		SetVibration(Settings.Vibration);
+	}
+
+	private void OnEnable()
+	{
+		tapToMoveSwitch.SetSwitch(Settings.TapToMove);
+		graphicSwitch.SetSwitch(Settings.graphicValue == 1);
+		vibrationSwitch.SetSwitch(Settings.Vibration);
+		EnsureFrameRateField();
+		RefreshFrameRateField();
+		// Built last so the level row is parked below the Max FPS row.
+		RefreshLevelEditorVisibility();
+		RestoreSavedName();
+	}
+
+	private void SetTapToMove(bool isOn)
+	{
+		Settings.TapToMove = isOn;
+		Settings.FinishSetting();
+	}
+
+	public void SetGraphic(bool isOn)
+	{
+		Settings.graphicValue = (isOn ? 1 : 0);
+		Settings.FinishSetting();
+	}
+
+	public void SetVibration(bool isOn)
+	{
+		Settings.Vibration = isOn;
+		MMVibrationManager.SetHapticsActive(isOn);
+		Settings.FinishSetting();
+	}
+
+	// True only when the supplied text is the real name field's own content.
+	private bool IsFromNameField(string value)
+	{
+		if (_nameLegacy != null)
+		{
+			return _nameLegacy.text == value;
+		}
+		if (_nameTmp != null)
+		{
+			return _nameTmp.text == value;
+		}
+		// No template captured yet: nothing has been cloned, so accept.
+		return true;
+	}
+
+	public void UpdateUserName(string name)
+	{
+		// GUARD (defense in depth): the name row is the clone template, so the wired
+		// persistent call rides along on every clone. Only the real name field
+		// holds the name as its own text; a level/FPS clone passes its number.
+		if (!IsFromNameField(name))
+		{
+			return;
+		}
+		// BUGFIX: persist locally first so the name survives with no backend.
+		Settings.PlayerName = name;
+		Settings.FinishSetting();
+		// Re-evaluate the gate so the level row appears/disappears on rename
+		// without needing the settings panel to be reopened.
+		RefreshLevelEditorVisibility();
+		PlayfabAuth.UpdateUserName(name);
+	}
+
+	public void SetControlSensitivity()
+	{
+		// v3.10 bug: reads no slider value, so Settings.controlSensitivity is never updated here.
+		Settings.FinishSetting();
+	}
+
+	// ---- FPS SELECTOR: target framerate row -------------------------------------
+
+	public void SetFrameRate(string raw)
+	{
+		int parsed;
+		if (!int.TryParse(raw, out parsed))
+		{
+			RefreshFrameRateField();
+			return;
+		}
+		Settings.SetFrameRate(parsed);
+		RefreshFrameRateField();
+	}
+
+	private void RefreshFrameRateField()
+	{
+		string text = Settings.FrameRate.ToString();
+		if (frameRateInputTmp != null)
+		{
+			frameRateInputTmp.SetTextWithoutNotify(text);
+		}
+		if (frameRateInput != null)
+		{
+			frameRateInput.SetTextWithoutNotify(text);
+		}
+	}
+
+	// Clones the whole settings ROW that holds the display-name field, not just the
+	// input. The row carries the panel background and is a VerticalLayoutGroup
+	// child, so the clone inherits the backing image and gets laid out in flow
+	// instead of overlapping the Restore / Support Forum rows below it.
+	private void EnsureFrameRateField()
+	{
+		if (_frameRateFieldReady)
+		{
+			return;
+		}
+		_frameRateFieldReady = true;
+		if (frameRateInput != null || frameRateInputTmp != null)
+		{
+			return;
+		}
+		InputField legacyTemplate = GetComponentInChildren<InputField>(true);
+		if (legacyTemplate != null)
+		{
+			_nameLegacy = legacyTemplate;
+			frameRateInput = BuildLegacyFrameRateRow(legacyTemplate);
+			return;
+		}
+		TMP_InputField tmpTemplate = GetComponentInChildren<TMP_InputField>(true);
+		if (tmpTemplate != null)
+		{
+			_nameTmp = tmpTemplate;
+			frameRateInputTmp = BuildTmpFrameRateRow(tmpTemplate);
+			return;
+		}
+		Debug.LogError("[SettingView] No InputField to clone; framerate row not created.");
+	}
+
+	private static GameObject CloneRow(Component template, string cloneName)
+	{
+		Transform row = template.transform.parent;
+		if (row == null || row.parent == null)
+		{
+			Debug.LogError("[SettingView] Name field has no row parent; framerate row not created.");
+			return null;
+		}
+		GameObject clone = Object.Instantiate(row.gameObject, row.parent);
+		clone.name = cloneName;
+		// Park it as the last child of the settings VerticalLayoutGroup so the new row
+		// sits below every shipped row (Restore, Support Forum, ...) instead of
+		// interrupting them next to the display-name row it was cloned from.
+		clone.transform.SetAsLastSibling();
+		return clone;
+	}
+
+	// A scene-wired UpdateUserName call is a PERSISTENT listener. RemoveAllListeners
+	// only clears runtime ones, so without this the framerate field would also rename
+	// the player. Persistent entries must be switched off individually.
+	private static void SilencePersistentListeners(UnityEventBase target)
+	{
+		int count = target.GetPersistentEventCount();
+		for (int i = 0; i < count; i++)
+		{
+			target.SetPersistentListenerState(i, UnityEventCallState.Off);
+		}
+	}
+
+	// The scene wires UpdateUserName through the legacy m_OnSubmit field, which is a
+	// SEPARATE serialized event from m_OnDidEndEdit / m_OnValueChanged and is not
+	// reachable via the onEndEdit / onValueChanged properties. Silencing only those two
+	// left the wired call alive on every clone, so typing a level renamed the player.
+	// Walk every UnityEventBase on the component instead, so no serialized event is
+	// missed regardless of which field the project wired.
+	private static void SilenceAllPersistentListeners(Component target)
+	{
+		if (target == null)
+		{
+			return;
+		}
+		System.Type type = target.GetType();
+		while (type != null)
+		{
+			System.Reflection.FieldInfo[] fields = type.GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly);
+			for (int i = 0; i < fields.Length; i++)
+			{
+				if (!typeof(UnityEventBase).IsAssignableFrom(fields[i].FieldType))
+				{
+					continue;
+				}
+				UnityEventBase evt = fields[i].GetValue(target) as UnityEventBase;
+				if (evt != null)
+				{
+					SilencePersistentListeners(evt);
+				}
+			}
+			type = type.BaseType;
+		}
+	}
+
+	private InputField BuildLegacyFrameRateRow(InputField template)
+	{
+		GameObject clone = CloneRow(template, "FrameRateRow");
+		if (clone == null)
+		{
+			return null;
+		}
+		InputField field = clone.GetComponentInChildren<InputField>(true);
+		if (field == null)
+		{
+			return null;
+		}
+		SilenceAllPersistentListeners(field);
+		field.onEndEdit.RemoveAllListeners();
+		field.onValueChanged.RemoveAllListeners();
+		field.characterLimit = 3;
+		field.contentType = InputField.ContentType.IntegerNumber;
+		field.onEndEdit.AddListener(SetFrameRate);
+		Text placeholder = field.placeholder as Text;
+		if (placeholder != null)
+		{
+			placeholder.text = "FPS";
+		}
+		SetRowLabel(clone, field.transform, "Max FPS");
+		return field;
+	}
+
+	private TMP_InputField BuildTmpFrameRateRow(TMP_InputField template)
+	{
+		GameObject clone = CloneRow(template, "FrameRateRow");
+		if (clone == null)
+		{
+			return null;
+		}
+		TMP_InputField field = clone.GetComponentInChildren<TMP_InputField>(true);
+		if (field == null)
+		{
+			return null;
+		}
+		SilenceAllPersistentListeners(field);
+		field.onEndEdit.RemoveAllListeners();
+		field.onValueChanged.RemoveAllListeners();
+		field.characterLimit = 3;
+		field.contentType = TMP_InputField.ContentType.IntegerNumber;
+		field.onEndEdit.AddListener(SetFrameRate);
+		TextMeshProUGUI placeholder = field.placeholder as TextMeshProUGUI;
+		if (placeholder != null)
+		{
+			placeholder.text = "FPS";
+		}
+		SetRowLabel(clone, field.transform, "Max FPS");
+		return field;
+	}
+
+	// Retargets the row's caption. Text nodes inside the input itself (its own
+	// text + placeholder) are skipped so only the standalone label is renamed.
+	private static void SetRowLabel(GameObject row, Transform inputRoot, string label)
+	{
+		Text[] labels = row.GetComponentsInChildren<Text>(true);
+		for (int i = 0; i < labels.Length; i++)
+		{
+			if (inputRoot != null && labels[i].transform.IsChildOf(inputRoot))
+			{
+				continue;
+			}
+			labels[i].text = label;
+			return;
+		}
+		TextMeshProUGUI[] tmpLabels = row.GetComponentsInChildren<TextMeshProUGUI>(true);
+		for (int i = 0; i < tmpLabels.Length; i++)
+		{
+			if (inputRoot != null && tmpLabels[i].transform.IsChildOf(inputRoot))
+			{
+				continue;
+			}
+			tmpLabels[i].text = label;
+			return;
+		}
+	}
+
+	// ---- LEVEL EDITOR: editable cleared-level row -------------------------------
+
+	// True only while the saved display name matches the unlock word.
+	private static bool IsLevelEditorUnlocked()
+	{
+		string current = Settings.PlayerName;
+		if (string.IsNullOrEmpty(current))
+		{
+			return false;
+		}
+		return string.Equals(current.Trim(), LevelEditorUnlockName, System.StringComparison.OrdinalIgnoreCase);
+	}
+
+	// Builds the row on first unlock, then just toggles it. Locking hides the row
+	// rather than destroying it, so re-entering the name restores it instantly.
+	private void RefreshLevelEditorVisibility()
+	{
+		bool unlocked = IsLevelEditorUnlocked();
+		if (!unlocked)
+		{
+			if (_levelRow != null)
+			{
+				_levelRow.SetActive(false);
+			}
+			return;
+		}
+		EnsureLevelField();
+		if (_levelRow != null)
+		{
+			_levelRow.SetActive(true);
+		}
+		RefreshLevelField();
+	}
+
+	public void SetClearedLevel(string raw)
+	{
+		int parsed;
+		if (!int.TryParse(raw, out parsed))
+		{
+			RefreshLevelField();
+			return;
+		}
+		GamePlayManager.SetClearedLevel(parsed);
+		RefreshLevelField();
+	}
+
+	private void RefreshLevelField()
+	{
+		string text = GamePlayManager.GetClearedLevel().ToString();
+		if (levelInputTmp != null)
+		{
+			levelInputTmp.SetTextWithoutNotify(text);
+		}
+		if (levelInput != null)
+		{
+			levelInput.SetTextWithoutNotify(text);
+		}
+	}
+
+	// Clones the cached display-name row. Falls back to a fresh search only when
+	// EnsureFrameRateField never ran a discovery pass (both framerate fields were
+	// wired in the inspector), so this never clones the framerate row by mistake.
+	private void EnsureLevelField()
+	{
+		if (_levelFieldReady)
+		{
+			return;
+		}
+		_levelFieldReady = true;
+		if (levelInput != null || levelInputTmp != null)
+		{
+			return;
+		}
+		InputField legacyTemplate = ((_nameLegacy != null) ? _nameLegacy : GetComponentInChildren<InputField>(true));
+		if (legacyTemplate != null)
+		{
+			_nameLegacy = legacyTemplate;
+			levelInput = BuildLegacyRow(legacyTemplate);
+			return;
+		}
+		TMP_InputField tmpTemplate = ((_nameTmp != null) ? _nameTmp : GetComponentInChildren<TMP_InputField>(true));
+		if (tmpTemplate != null)
+		{
+			_nameTmp = tmpTemplate;
+			levelInputTmp = BuildTmpRow(tmpTemplate);
+			return;
+		}
+		Debug.LogError("[SettingView] No InputField to clone; level row not created.");
+	}
+
+	private InputField BuildLegacyRow(InputField template)
+	{
+		GameObject clone = CloneRow(template, "LevelRow");
+		if (clone == null)
+		{
+			return null;
+		}
+		_levelRow = clone;
+		InputField field = clone.GetComponentInChildren<InputField>(true);
+		if (field == null)
+		{
+			return null;
+		}
+		SilenceAllPersistentListeners(field);
+		field.onEndEdit.RemoveAllListeners();
+		field.onValueChanged.RemoveAllListeners();
+		field.characterLimit = 6;
+		field.contentType = InputField.ContentType.IntegerNumber;
+		field.onEndEdit.AddListener(SetClearedLevel);
+		Text placeholder = field.placeholder as Text;
+		if (placeholder != null)
+		{
+			placeholder.text = "Level";
+		}
+		SetRowLabel(clone, field.transform, "Level");
+		return field;
+	}
+
+	private TMP_InputField BuildTmpRow(TMP_InputField template)
+	{
+		GameObject clone = CloneRow(template, "LevelRow");
+		if (clone == null)
+		{
+			return null;
+		}
+		_levelRow = clone;
+		TMP_InputField field = clone.GetComponentInChildren<TMP_InputField>(true);
+		if (field == null)
+		{
+			return null;
+		}
+		SilenceAllPersistentListeners(field);
+		field.onEndEdit.RemoveAllListeners();
+		field.onValueChanged.RemoveAllListeners();
+		field.characterLimit = 6;
+		field.contentType = TMP_InputField.ContentType.IntegerNumber;
+		field.onEndEdit.AddListener(SetClearedLevel);
+		TextMeshProUGUI placeholder = field.placeholder as TextMeshProUGUI;
+		if (placeholder != null)
+		{
+			placeholder.text = "Level";
+		}
+		SetRowLabel(clone, field.transform, "Level");
+		return field;
+	}
+
+	// BUGFIX: repopulate the display name from local storage so it shows the
+	// saved value even when PlayFab never returned one.
+	private void RestoreSavedName()
+	{
+		if (string.IsNullOrEmpty(Settings.PlayerName))
+		{
+			return;
+		}
+		if (_nameLegacy != null)
+		{
+			_nameLegacy.SetTextWithoutNotify(Settings.PlayerName);
+			return;
+		}
+		if (_nameTmp != null)
+		{
+			_nameTmp.SetTextWithoutNotify(Settings.PlayerName);
+		}
+	}
+}

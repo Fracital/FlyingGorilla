@@ -1,0 +1,55 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e9620f8c34305754d8cc9a7e49e852d9, type: 3}
+  m_Name: Tutorial_zh
+  m_EditorClassIdentifier:
+  m_LocaleId:
+    m_Code: zh
+  m_SharedData: {fileID: 11400000, guid: 6a49c8131029dfc4885ec054d24fff21, type: 2}
+  m_Metadata:
+    m_Items: []
+  m_TableData:
+  - m_Id: 1461458034688
+    m_Localized: 现在有了彩票机。
+    m_Metadata:
+      m_Items: []
+  - m_Id: 1574221897728
+    m_Localized: 钻石可以通过彩票机获得。你可以在得到香蕉时增加你的黄金。
+    m_Metadata:
+      m_Items: []
+  - m_Id: 1720867348480
+    m_Localized: 现在有了无尽模式。
+    m_Metadata:
+      m_Items: []
+  - m_Id: 1992612110336
+    m_Localized: 在无尽模式中，你可以与世界各地的人竞争排名。
+    m_Metadata:
+      m_Items: []
+  - m_Id: 2038615236608
+    m_Localized: 现在可以使用卡片了。
+    m_Metadata:
+      m_Items: []
+  - m_Id: 2115236782080
+    m_Localized: 你可以查看和使用你所拥有的卡片。
+    m_Metadata:
+      m_Items: []
+  - m_Id: 2155623735296
+    m_Localized: 你现在可以改变你的皮肤。
+    m_Metadata:
+      m_Items: []
+  - m_Id: 2224141885440
+    m_Localized: 你可以使用钻石来获得新的皮肤。
+    m_Metadata:
+      m_Items: []
+  references:
+    version: 2
+    RefIds: []

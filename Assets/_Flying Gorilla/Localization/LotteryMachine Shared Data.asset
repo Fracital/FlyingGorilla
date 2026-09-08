@@ -1,0 +1,52 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 5b11a58205ec3474ca216360e9fa74a8, type: 3}
+  m_Name: LotteryMachine Shared Data
+  m_EditorClassIdentifier:
+  m_TableCollectionName: LotteryMachine
+  m_TableCollectionNameGuidString: 3d73a8c2c974d684db476d726a8ceac9
+  m_Entries:
+  - m_Id: 387439386624
+    m_Key: LotteryEfficientDescription
+    m_Metadata:
+      m_Items: []
+  - m_Id: 791761903616
+    m_Key: LotteryEfficientRewardedLevelUp
+    m_Metadata:
+      m_Items: []
+  - m_Id: 42067812352
+    m_Key: Not enough money
+    m_Metadata:
+      m_Items: []
+  - m_Id: 3235065618432
+    m_Key: free
+    m_Metadata:
+      m_Items: []
+  - m_Id: 38365961181454336
+    m_Key: rewardedChest
+    m_Metadata:
+      m_Items: []
+  - m_Id: 48491127089651712
+    m_Key: LotteryMachine
+    m_Metadata:
+      m_Items: []
+  m_Metadata:
+    m_Items: []
+  m_KeyGenerator:
+    rid: 0
+  references:
+    version: 2
+    RefIds:
+    - rid: 0
+      type: {class: DistributedUIDGenerator, ns: UnityEngine.Localization.Tables, asm: Unity.Localization}
+      data:
+        m_CustomEpoch: 1635520159009

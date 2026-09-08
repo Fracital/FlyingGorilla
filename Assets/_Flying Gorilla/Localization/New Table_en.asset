@@ -1,0 +1,121 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e9620f8c34305754d8cc9a7e49e852d9, type: 3}
+  m_Name: New Table_en
+  m_EditorClassIdentifier:
+  m_LocaleId:
+    m_Code: en
+  m_SharedData: {fileID: 11400000, guid: 3ba4a94cfe51e3144a8146da0fa84ab9, type: 2}
+  m_Metadata:
+    m_Items:
+    - rid: 2485895859996721350
+  m_TableData:
+  - m_Id: 1738722500608
+    m_Localized: "Level {stageClearView.level}\nCompleted!"
+    m_Metadata:
+      m_Items:
+      - rid: 2485895859996721350
+  - m_Id: 19656239734784
+    m_Localized: "Banana Rush\nCompleted!"
+    m_Metadata:
+      m_Items: []
+  - m_Id: 26537029001216
+    m_Localized: Nice Graphics
+    m_Metadata:
+      m_Items: []
+  - m_Id: 26647511162880
+    m_Localized: Vibration
+    m_Metadata:
+      m_Items: []
+  - m_Id: 26766025416704
+    m_Localized: Bgm
+    m_Metadata:
+      m_Items: []
+  - m_Id: 26845364871168
+    m_Localized: Sound Effects
+    m_Metadata:
+      m_Items: []
+  - m_Id: 26970300604416
+    m_Localized: Restore Purchases
+    m_Metadata:
+      m_Items: []
+  - m_Id: 27079369285632
+    m_Localized: Join Discord
+    m_Metadata:
+      m_Items: []
+  - m_Id: 346988884254720
+    m_Localized: If it fail, gorilla level will down.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 348202560643072
+    m_Localized: Success Rate
+    m_Metadata:
+      m_Items: []
+  - m_Id: 348753448919040
+    m_Localized: Level Up
+    m_Metadata:
+      m_Items: []
+  - m_Id: 350584518467584
+    m_Localized: Remove Ads
+    m_Metadata:
+      m_Items: []
+  - m_Id: 398635882766336
+    m_Localized: No
+    m_Metadata:
+      m_Items: []
+  - m_Id: 638838710984704
+    m_Localized: Failed
+    m_Metadata:
+      m_Items: []
+  - m_Id: 639044185743360
+    m_Localized: Congratulations!
+    m_Metadata:
+      m_Items: []
+  - m_Id: 797558736674816
+    m_Localized: Score
+    m_Metadata:
+      m_Items: []
+  - m_Id: 797641943277568
+    m_Localized: Ranking
+    m_Metadata:
+      m_Items: []
+  - m_Id: 16364599136739328
+    m_Localized: Consume
+    m_Metadata:
+      m_Items: []
+  - m_Id: 17811531520532480
+    m_Localized: 'You got:'
+    m_Metadata:
+      m_Items: []
+  - m_Id: 20919968919969792
+    m_Localized: Tap to move
+    m_Metadata:
+      m_Items: []
+  - m_Id: 38763773622738944
+    m_Localized: Yes
+    m_Metadata:
+      m_Items: []
+  - m_Id: 62377984479191040
+    m_Localized: Claim
+    m_Metadata:
+      m_Items: []
+  - m_Id: 62378115597328384
+    m_Localized: NO THANKS
+    m_Metadata:
+      m_Items: []
+  references:
+    version: 2
+    RefIds:
+    - rid: 2485895859996721350
+      type: {class: SmartFormatTag, ns: UnityEngine.Localization.Metadata, asm: Unity.Localization}
+      data:
+        m_Entries: 00e0efd394010000

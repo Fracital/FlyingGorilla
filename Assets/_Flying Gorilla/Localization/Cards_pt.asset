@@ -1,0 +1,91 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e9620f8c34305754d8cc9a7e49e852d9, type: 3}
+  m_Name: Cards_pt
+  m_EditorClassIdentifier:
+  m_LocaleId:
+    m_Code: pt
+  m_SharedData: {fileID: 11400000, guid: e71e1373f4d6ebc4ba9bd29026de0c14, type: 2}
+  m_Metadata:
+    m_Items: []
+  m_TableData:
+  - m_Id: 1317710848000
+    m_Localized: Remover propagandas
+    m_Metadata:
+      m_Items: []
+  - m_Id: 1391421546496
+    m_Localized: Remova todos os anúncios.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 1394307227648
+    m_Localized: Ouro x2.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 1397830443008
+    m_Localized: Duplica a quantidade de g que você tem.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 1409964564480
+    m_Localized: Diamante x2.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 302689280000
+    m_Localized: Dobra a quantidade de diamantes que você tem.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 302693474304
+    m_Localized: Valor da banana
+    m_Metadata:
+      m_Items: []
+  - m_Id: 302693474305
+    m_Localized: Você ganha mais ouro quando recebe uma banana.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 302693474306
+    m_Localized: Camada de loteria.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 302693474307
+    m_Localized: Uma boa máquina de loteria estará disponível.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 13963105394688
+    m_Localized: Nível
+    m_Metadata:
+      m_Items: []
+  - m_Id: 13963109588992
+    m_Localized: Valor
+    m_Metadata:
+      m_Items: []
+  - m_Id: 13963109588993
+    m_Localized: Doubler.
+    m_Metadata:
+      m_Items: []
+  - m_Id: 14327703658496
+    m_Localized: Permanente
+    m_Metadata:
+      m_Items: []
+  - m_Id: 15891898032128
+    m_Localized: Consumível
+    m_Metadata:
+      m_Items: []
+  - m_Id: 12373856416161792
+    m_Localized: Cofre del Tesoro
+    m_Metadata:
+      m_Items: []
+  - m_Id: 12374289251557376
+    m_Localized: Open the treasure chest to get a rare item!
+    m_Metadata:
+      m_Items: []
+  references:
+    version: 2
+    RefIds: []
