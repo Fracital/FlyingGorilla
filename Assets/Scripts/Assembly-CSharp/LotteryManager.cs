@@ -40,6 +40,10 @@ public class LotteryManager : MonoBehaviour
 
 	private static bool _isPopping;
 
+	private const string HighestGradeKey = "HighestGrade";
+
+	private const string LastGradeKey = "LastGrade";
+
 	private void OnEnable()
 	{
 		Random.InitState((int)System.DateTime.Now.Ticks);
@@ -52,7 +56,8 @@ public class LotteryManager : MonoBehaviour
 
 	private void Start()
 	{
-		CurrentMachineGrade = PlayerPrefs.GetInt("LastGrade", 0);
+		// Existing saves only have LastGrade, so seed the highest from it.
+		CurrentMachineGrade = PlayerPrefs.GetInt(HighestGradeKey, PlayerPrefs.GetInt(LastGradeKey, 0));
 		if (TitleManager.IsShowLottery)
 		{
 			OpenCurrentMachine();
@@ -118,6 +123,7 @@ public class LotteryManager : MonoBehaviour
 		// all while stacking duplicates on later opens.
 		GameController.OnGameStateChanged.RemoveListener(OnLeaveLotteryMachine);
 		GameController.OnGameStateChanged.AddListener(OnLeaveLotteryMachine);
+		CurrentMachineGrade = Mathf.Max(CurrentMachineGrade, PlayerPrefs.GetInt(HighestGradeKey, 0));
 		SetGrade();
 		AudioManager.Instance.StopBgm();
 	}
@@ -199,7 +205,11 @@ public class LotteryManager : MonoBehaviour
 		{
 			LotteryView.Instance.ResetUI();
 		}
-		PlayerPrefs.SetInt("LastGrade", CurrentMachineGrade);
+		PlayerPrefs.SetInt(LastGradeKey, CurrentMachineGrade);
+		if (CurrentMachineGrade > PlayerPrefs.GetInt(HighestGradeKey, 0))
+		{
+			PlayerPrefs.SetInt(HighestGradeKey, CurrentMachineGrade);
+		}
 	}
 
 	public static bool IsHavingMachine(int i)
