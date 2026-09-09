@@ -4,6 +4,9 @@ using UnityEngine.UI;
 
 public class RarityStar : MonoBehaviour
 {
+	// Exactly zero scale collapses a UI rect to a degenerate AABB during canvas rebuild.
+	private const float HiddenScale = 0.0001f;
+
 	[SerializeField]
 	private Image[] starImages;
 
@@ -19,7 +22,7 @@ public class RarityStar : MonoBehaviour
 		{
 			SetStarImage(starImages[i], i < num, (float)i * 0.1f + 0.3f);
 			backgrounds[i].DOComplete();
-			backgrounds[i].localScale = Vector3.zero;
+			backgrounds[i].localScale = Vector3.one * HiddenScale;
 			backgrounds[i].DOScale(num2, 0.3f);
 		}
 	}
@@ -29,7 +32,7 @@ public class RarityStar : MonoBehaviour
 		Transform transform = star.transform;
 		transform.DOComplete();
 		star.DOComplete();
-		transform.localScale = Vector3.zero;
+		transform.localScale = Vector3.one * HiddenScale;
 		float num = (isActive ? 1f : 0f);
 		transform.DOScale(num, 0.5f).SetDelay(delay);
 		Color color = star.color;
