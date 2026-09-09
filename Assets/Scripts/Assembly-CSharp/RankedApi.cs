@@ -174,7 +174,17 @@ public sealed class RankedApi : MonoBehaviour
 		}
 	}
 
-	private string LocalName() { return (Settings.PlayerName ?? "").Trim(); }
+	// The server rejects an empty display_name with 400, so a fresh install must be
+	// given a name before it can register or rename.
+	private string LocalName()
+	{
+		string current = (Settings.PlayerName ?? "").Trim();
+		if (current.Length > 0) return current;
+		current = "Gorilla" + UnityEngine.Random.Range(1000, 10000);
+		Settings.PlayerName = current;
+		Settings.FinishSetting();
+		return current;
+	}
 
 	public static Response ParseResponse(string json)
 	{

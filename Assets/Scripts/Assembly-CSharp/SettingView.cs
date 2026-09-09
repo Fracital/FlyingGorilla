@@ -109,6 +109,13 @@ public class SettingView : UIView
 		{
 			return;
 		}
+		// A blank submission would clear the saved name and make the ranked API reject the sync with 400.
+		if (string.IsNullOrWhiteSpace(name))
+		{
+			RestoreSavedName();
+			return;
+		}
+		name = name.Trim();
 		// BUGFIX: persist locally first so the name survives with no backend.
 		Settings.PlayerName = name;
 		Settings.FinishSetting();

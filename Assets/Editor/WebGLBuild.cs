@@ -12,6 +12,9 @@ public static class WebGLBuild
 
     const string TemplateName = "FlyingGorillaPWA";
 
+    // Drives the page <title> and the PWA manifest name/short_name via the template's PRODUCT_NAME macro.
+    const string ProductName = "Flying Gorilla";
+
     [MenuItem("Flying Gorilla/Build WebGL")]
     public static void BuildFromMenu()
     {
@@ -70,6 +73,16 @@ public static class WebGLBuild
         }
 
         Debug.Log($"WebGL template: {PlayerSettings.WebGL.template}");
+
+        // A build profile can override this, which is how the title regressed to "FlyingGorilla".
+        PlayerSettings.productName = ProductName;
+        if (PlayerSettings.productName != ProductName)
+        {
+            Fail($"Could not set product name to '{ProductName}'; got '{PlayerSettings.productName}'.");
+            return;
+        }
+
+        Debug.Log($"WebGL product name: {PlayerSettings.productName}");
 
         Directory.CreateDirectory(output);
 
