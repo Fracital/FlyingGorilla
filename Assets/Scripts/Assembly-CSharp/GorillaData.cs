@@ -123,7 +123,6 @@ public class GorillaData
 		return Level * Level;
 	}
 
-	// isPayCost is ignored: the candy cost is always deducted, and Level can go below 1 on failure.
 	public bool TryLevelUp(bool isPayCost, bool isRewardedAdWatched)
 	{
 		float num = 50f / (float)Level + 50f;
@@ -132,8 +131,11 @@ public class GorillaData
 			num = Mathf.Clamp(num + 25f, 0f, 100f);
 		}
 		bool flag = Random.Range(0f, 100f) <= num;
-		Candy -= LevelUpCandyCost();
-		Level += (flag ? 1 : -1);
+		if (isPayCost)
+		{
+			Candy -= LevelUpCandyCost();
+		}
+		Level = Mathf.Clamp(Level + (flag ? 1 : -1), 1, 100);
 		Save();
 		return flag;
 	}

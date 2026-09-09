@@ -43,21 +43,8 @@ public class StageClearView : UIView
 		AudioManager.PlayOneShot(cheerVoice);
 		Show();
 		bananaRushCompleteText.enabled = false;
-		bool isRewardedAdReady = Advertising.IsRewardedAdReady();
-		InfiniCoin earn = Inventory.Gold.Value - GamePlayManager.startGold;
-		// Non-short-circuit &: binary calls op_GreaterThanOrEqual unconditionally.
-		if (isRewardedAdReady & earn >= 1)
-		{
-			levelText.enabled = level > 0;
-			bananaRushCompleteText.enabled = level == -1;
-			earnMultiplier.gameObject.SetActive(true);
-			earnMultiplier.Initialize(earn);
-		}
-		else
-		{
-			earnMultiplier.gameObject.SetActive(false);
-			ShowNextLevelPanel();
-		}
+		earnMultiplier.gameObject.SetActive(false);
+		ShowNextLevelPanel();
 	}
 
 	public void ShowNextLevelPanel()
