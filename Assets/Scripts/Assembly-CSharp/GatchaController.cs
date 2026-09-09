@@ -63,12 +63,46 @@ public class GatchaController : MonoBehaviour
 
 	private void OverlayGatchaCameraToMainCamera()
 	{
-		Camera.main.GetUniversalAdditionalCameraData().cameraStack.Add(thisCamera);
+		List<Camera> stack = GetMainCameraStack();
+		if (stack == null || !thisCamera)
+		{
+			return;
+		}
+		if (!stack.Contains(thisCamera))
+		{
+			stack.Add(thisCamera);
+		}
 	}
 
 	private void RemoveOverlay()
 	{
-		Camera.main.GetUniversalAdditionalCameraData().cameraStack.Remove(thisCamera);
+		List<Camera> stack = GetMainCameraStack();
+		if (stack == null)
+		{
+			return;
+		}
+		if (thisCamera)
+		{
+			stack.Remove(thisCamera);
+		}
+		// A destroyed camera left in the stack makes URP's RenderCameraStack throw every frame.
+		stack.RemoveAll((Camera c) => !c);
+	}
+
+	private static List<Camera> GetMainCameraStack()
+	{
+		Camera main = Camera.main;
+		if (!main)
+		{
+			return null;
+		}
+		UniversalAdditionalCameraData data = main.GetUniversalAdditionalCameraData();
+		return data ? data.cameraStack : null;
+	}
+
+	private void OnDestroy()
+	{
+		RemoveOverlay();
 	}
 
 	private void DestroyGatchaManager()

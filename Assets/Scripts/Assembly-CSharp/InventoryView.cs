@@ -38,8 +38,8 @@ public class InventoryView : MonoBehaviour
 				int spacerCount = 0;
 				while ((spacerCount + cardCellList.Count) % 3 != 0)
 				{
-					// v3.10 clones a throwaway GameObject and leaks the original into the scene.
-					Object.Instantiate(new GameObject(), contentTransform).AddComponent<RectTransform>();
+					// Must be a RectTransform from creation; a plain Transform under a Canvas makes layout emit "Invalid AABB".
+					new GameObject("Spacer", typeof(RectTransform)).transform.SetParent(contentTransform, false);
 					spacerCount++;
 				}
 			}

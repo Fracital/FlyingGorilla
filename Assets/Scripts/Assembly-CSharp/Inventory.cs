@@ -145,6 +145,11 @@ public class Inventory
 		{
 			table.GetEntry("you_got").GetLocalizedString();
 		}
+		if (!popup)
+		{
+			OfflineBackend.Warn("Inventory:ContainerOpen", "CardDescriptionPopup is missing; granted " + itemId);
+			return;
+		}
 		popup.Show(itemId);
 	}
 }

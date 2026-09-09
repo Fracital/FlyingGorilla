@@ -45,8 +45,8 @@ public class CardCell : MonoBehaviour
 
 	private void UpdateColors()
 	{
-		// v3.10 bug: Clamp upper bound is Length instead of Length - 1, so rank == Length throws IndexOutOfRangeException.
-		CardCellColorSet cardCellColorSet = ((cardData.cardId != "" && Inventory.GetCardCount(cardData.cardId) == 0) ? cardCellAsset.notPossessionColor : cardCellAsset.cardCellDesigns[Mathf.Clamp(cardData.rank, 0, cardCellAsset.cardCellDesigns.Length)]);
+		CardCellColorSet[] designs = cardCellAsset.cardCellDesigns;
+		CardCellColorSet cardCellColorSet = ((cardData.cardId != "" && Inventory.GetCardCount(cardData.cardId) == 0) ? cardCellAsset.notPossessionColor : designs[Mathf.Clamp(cardData.rank, 0, designs.Length - 1)]);
 		frameImage.color = cardCellColorSet.frameColor;
 		contentImage.color = cardCellColorSet.contentColor;
 		backgroundGradient.top = cardCellColorSet.iconBackground.colorKeys[0].color;
@@ -56,6 +56,12 @@ public class CardCell : MonoBehaviour
 
 	public void ShowCardDescriptionPopup()
 	{
-		CardDescriptionPopup.Instance.Show(cardData, "");
+		CardDescriptionPopup popup = CardDescriptionPopup.Instance;
+		if (!popup)
+		{
+			Debug.LogWarning("CardDescriptionPopup is missing from the scene", this);
+			return;
+		}
+		popup.Show(cardData, "");
 	}
 }
