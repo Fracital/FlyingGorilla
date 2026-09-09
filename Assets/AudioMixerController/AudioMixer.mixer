@@ -17,9 +17,9 @@ AudioMixerController:
   m_UpdateMode: 0
   m_ExposedParameters:
   - guid: 57ffa619d4a20ec4a87d35f375217868
-    name: nkqtTmJ
+    name: BgmVolume
   - guid: 681ef2b91fbaffb4d8378db3a4268406
-    name: sTonnMH
+    name: SeVolume
   m_AudioMixerGroupViews:
   - guids:
     - 08ca4e60d793fe54687b060be3ecc9ce

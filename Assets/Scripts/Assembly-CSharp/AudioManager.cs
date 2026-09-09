@@ -38,10 +38,9 @@ public class AudioManager : MonoBehaviour
 		_bgmAudioSource.Stop();
 	}
 
-	// v3.10 ships StartBgm as a byte-identical copy of StopBgm, so it stops the BGM instead of playing it.
 	public void StartBgm()
 	{
-		_bgmAudioSource.Stop();
+		_bgmAudioSource.Play();
 	}
 
 	public void PlayGameBgm()
@@ -81,8 +80,8 @@ public class AudioManager : MonoBehaviour
 
 	public static void SetVolume(string name, float value01)
 	{
-		float volume = Mathf.Min(value01, 1f) * 80f - 80f;
-		if (value01 < 0f) volume = -80f;
+		// Mixer volume is dB, so map the 0-1 slider logarithmically or the top half of the travel is inaudible.
+		float volume = ((value01 <= 0f) ? (-80f) : (Mathf.Log10(Mathf.Clamp(value01, 0.0001f, 1f)) * 20f));
 		Instance.audioMixer.SetFloat(name, volume);
 	}
 
