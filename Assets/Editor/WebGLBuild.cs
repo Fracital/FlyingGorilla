@@ -10,6 +10,8 @@ public static class WebGLBuild
     // WebGL output files are named after the build folder, so this must stay "meal" to match the published asset names.
     const string OutputLeaf = "meal";
 
+    const string TemplateName = "FlyingGorillaPWA";
+
     [MenuItem("Flying Gorilla/Build WebGL")]
     public static void BuildFromMenu()
     {
@@ -51,6 +53,23 @@ public static class WebGLBuild
 
         PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Brotli;
         PlayerSettings.WebGL.decompressionFallback = false;
+
+        // A stale/corrupt webGLTemplate makes Unity silently fall back to its stock template,
+        // which ships the default index.html and Unity-logo manifest instead of the PWA one.
+        if (!Directory.Exists(Path.Combine("Assets", "WebGLTemplates", TemplateName)))
+        {
+            Fail($"WebGL template folder Assets/WebGLTemplates/{TemplateName} is missing.");
+            return;
+        }
+
+        PlayerSettings.WebGL.template = "PROJECT:" + TemplateName;
+        if (PlayerSettings.WebGL.template != "PROJECT:" + TemplateName)
+        {
+            Fail($"Could not select WebGL template '{TemplateName}'; got '{PlayerSettings.WebGL.template}'.");
+            return;
+        }
+
+        Debug.Log($"WebGL template: {PlayerSettings.WebGL.template}");
 
         Directory.CreateDirectory(output);
 
