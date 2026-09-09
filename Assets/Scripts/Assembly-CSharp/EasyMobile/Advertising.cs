@@ -253,25 +253,25 @@ namespace EasyMobile
 
 		public static event Action<RewardedAdNetwork, AdPlacement> RewardedAdSkipped
 		{
-			[CompilerGenerated]
 			add
 			{
+				m_RewardedAdSkipped = (Action<RewardedAdNetwork, AdPlacement>)Delegate.Combine(m_RewardedAdSkipped, value);
 			}
-			[CompilerGenerated]
 			remove
 			{
+				m_RewardedAdSkipped = (Action<RewardedAdNetwork, AdPlacement>)Delegate.Remove(m_RewardedAdSkipped, value);
 			}
 		}
 
 		public static event Action<RewardedAdNetwork, AdPlacement> RewardedAdCompleted
 		{
-			[CompilerGenerated]
 			add
 			{
+				m_RewardedAdCompleted = (Action<RewardedAdNetwork, AdPlacement>)Delegate.Combine(m_RewardedAdCompleted, value);
 			}
-			[CompilerGenerated]
 			remove
 			{
+				m_RewardedAdCompleted = (Action<RewardedAdNetwork, AdPlacement>)Delegate.Remove(m_RewardedAdCompleted, value);
 			}
 		}
 
@@ -451,31 +451,48 @@ namespace EasyMobile
 		{
 		}
 
+		// OFFLINE SHIM: no ad network ships with this export, so rewarded video is always
+		// "ready" and showing one immediately runs the game's existing reward callbacks.
 		public static bool IsRewardedAdReady()
 		{
-			return false;
+			return true;
 		}
 
 		public static bool IsRewardedAdReady(AdPlacement placement)
 		{
-			return false;
+			return true;
 		}
 
 		public static bool IsRewardedAdReady(RewardedAdNetwork adNetwork, AdPlacement placement)
 		{
-			return false;
+			return true;
 		}
 
 		public static void ShowRewardedAd()
 		{
+			GrantRewardedAd(default(RewardedAdNetwork), default(AdPlacement));
 		}
 
 		public static void ShowRewardedAd(AdPlacement placement)
 		{
+			GrantRewardedAd(default(RewardedAdNetwork), placement);
 		}
 
 		public static void ShowRewardedAd(RewardedAdNetwork adNetwork, AdPlacement placement)
 		{
+			GrantRewardedAd(adNetwork, placement);
+		}
+
+		private static void GrantRewardedAd(RewardedAdNetwork adNetwork, AdPlacement placement)
+		{
+			// Several call sites subscribe on every show and never unsubscribe (a v3.10 bug that
+			// only bites now that the callback actually fires), so consume the handlers here.
+			Action<RewardedAdNetwork, AdPlacement> action = m_RewardedAdCompleted;
+			m_RewardedAdCompleted = null;
+			if (action != null)
+			{
+				action(adNetwork, placement);
+			}
 		}
 
 		public static void LoadRewardedInterstitialAd()

@@ -19,6 +19,13 @@ public class SkinSelectManager : SkinScrollManager
 
 	public List<GorillaSkinSetter> gorillaSkinGameObjectList = new List<GorillaSkinSetter>();
 
+	// UI views' OnEnable runs during scene load, before Start, so publish the
+	// singleton in Awake or those views dereference a null Instance.
+	private void Awake()
+	{
+		Instance = this;
+	}
+
 	private void Start()
 	{
 		Initialize();

@@ -76,6 +76,10 @@ public class GorillaSkinSelectView : MonoBehaviour
 
 	public void UseCurrentSkin()
 	{
+		if (SkinSelectManager.Instance == null)
+		{
+			return;
+		}
 		int selectedCharacterId = SkinSelectManager.Instance.selectedCharacterId;
 		if (GorillaSkinManager.CheckHaving(selectedCharacterId))
 		{

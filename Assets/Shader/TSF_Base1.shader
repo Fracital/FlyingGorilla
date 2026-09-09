@@ -8,57 +8,83 @@ Shader "TSF/Base1" {
 		[MaterialToggle(_VCOLOR_ON)] _VertexColor ("Enable Vertex Color", Float) = 0
 		_Brightness ("Brightness 1 = neutral", Float) = 1
 	}
-	//DummyShaderTextExporter
-	SubShader{
-		Tags { "RenderType"="Opaque" }
+
+	SubShader {
+		Tags {
+			"RenderPipeline" = "UniversalPipeline"
+			"RenderType" = "Opaque"
+			"Queue" = "Geometry"
+		}
 		LOD 200
 
-		Pass
-		{
+		Pass {
+			Name "ForwardLit"
+			Tags { "LightMode" = "UniversalForward" }
+
 			HLSLPROGRAM
 			#pragma vertex vert
 			#pragma fragment frag
+			#pragma target 3.0
+			#pragma shader_feature_local _VCOLOR_ON
 
-			float4x4 unity_ObjectToWorld;
-			float4x4 unity_MatrixVP;
-			float4 _MainTex_ST;
+			#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+			#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
-			struct Vertex_Stage_Input
-			{
-				float4 pos : POSITION;
+			TEXTURE2D(_MainTex);
+			SAMPLER(sampler_MainTex);
+			TEXTURE2D(_ToonShade);
+			SAMPLER(sampler_ToonShade);
+
+			CBUFFER_START(UnityPerMaterial)
+				float4 _MainTex_ST;
+				float4 _Color;
+				float _DetailTex;
+				float _TintColor;
+				float _VertexColor;
+				float _Brightness;
+			CBUFFER_END
+
+			struct Attributes {
+				float4 positionOS : POSITION;
+				float3 normalOS : NORMAL;
 				float2 uv : TEXCOORD0;
+				float4 color : COLOR;
 			};
 
-			struct Vertex_Stage_Output
-			{
+			struct Varyings {
+				float4 positionCS : SV_POSITION;
 				float2 uv : TEXCOORD0;
-				float4 pos : SV_POSITION;
+				float3 normalWS : TEXCOORD1;
+				float4 color : COLOR;
 			};
 
-			Vertex_Stage_Output vert(Vertex_Stage_Input input)
-			{
-				Vertex_Stage_Output output;
-				output.uv = (input.uv.xy * _MainTex_ST.xy) + _MainTex_ST.zw;
-				output.pos = mul(unity_MatrixVP, mul(unity_ObjectToWorld, input.pos));
+			Varyings vert(Attributes input) {
+				Varyings output;
+				VertexPositionInputs positions = GetVertexPositionInputs(input.positionOS.xyz);
+				output.positionCS = positions.positionCS;
+				output.uv = TRANSFORM_TEX(input.uv, _MainTex);
+				output.normalWS = TransformObjectToWorldNormal(input.normalOS);
+				output.color = input.color;
 				return output;
 			}
 
-			Texture2D<float4> _MainTex;
-			SamplerState sampler_MainTex;
-			float4 _Color;
+			half4 frag(Varyings input) : SV_TARGET {
+				half4 albedo = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv) * _Color;
+				#ifdef _VCOLOR_ON
+				albedo *= input.color;
+				#endif
 
-			struct Fragment_Stage_Input
-			{
-				float2 uv : TEXCOORD0;
-			};
+				Light mainLight = GetMainLight();
+				float3 normalWS = normalize(input.normalWS);
+				// Half-lambert drives the toon ramp lookup rather than lighting directly.
+				half ramp = saturate(dot(normalWS, mainLight.direction)) * 0.5 + 0.5;
+				half3 shade = SAMPLE_TEXTURE2D(_ToonShade, sampler_ToonShade, float2(ramp, 0.5)).rgb;
 
-			float4 frag(Fragment_Stage_Input input) : SV_TARGET
-			{
-				return _MainTex.Sample(sampler_MainTex, input.uv.xy) * _Color;
+				half3 rgb = albedo.rgb * shade * mainLight.color * _Brightness;
+				return half4(rgb, albedo.a);
 			}
-
 			ENDHLSL
 		}
 	}
-	Fallback "Legacy Shaders/Diffuse"
+	Fallback Off
 }

@@ -73,6 +73,11 @@ public class StageClearView : UIView
 			levelText.enabled = false;
 			bananaRushCompleteText.enabled = true;
 		}
+		// The dimming overlay lives under mainView, so re-showing mainView can bring it back.
+		if (UIManager.Instance != null && UIManager.Instance.gameOverViewOverlay != null)
+		{
+			UIManager.Instance.gameOverViewOverlay.Hide();
+		}
 		mainView.Show();
 		tabView.Show();
 	}

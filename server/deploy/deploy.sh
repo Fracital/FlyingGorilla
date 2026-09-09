@@ -14,10 +14,10 @@ staging_bin="fg-api.deploy"
 trap 'rm -f "${staging_bin}"' EXIT
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "${staging_bin}" ./cmd/fg-api
 
-# Collect artifacts. The loot table is optional so a deploy still works with chest
+# Collect artifacts. The loot tables are optional so a deploy still works with chest
 # opening disabled, and the environment file is never shipped: it holds host config.
 files=("${staging_bin}" deploy/fg-api.service deploy/publish_latest.py)
-for optional in config/loot-replacement-v1.json; do
+for optional in config/loot-replacement-v1.json config/loot-tiers-v1.json; do
 	[[ -e "${optional}" ]] && files+=("${optional}")
 done
 
@@ -33,9 +33,9 @@ tar -cz --transform "s|^${staging_bin}\$|fg-api|" "${files[@]}" |
 		install -o root -g root -m 0755 '${target_dir}/.staging/fg-api' '${target_dir}/fg-api.incoming'
 		install -o root -g root -m 0644 '${target_dir}/.staging/deploy/publish_latest.py' '${target_dir}/publish_latest.py'
 		install -o root -g root -m 0644 '${target_dir}/.staging/deploy/fg-api.service' /etc/systemd/system/fg-api.service
-		if [ -e '${target_dir}/.staging/config/loot-replacement-v1.json' ]; then
-			install -o root -g root -m 0644 '${target_dir}/.staging/config/loot-replacement-v1.json' '${config_dir}/loot-replacement-v1.json'
-		fi
+		for loot in '${target_dir}'/.staging/config/*.json; do
+			[ -e "\${loot}" ] && install -o root -g root -m 0644 "\${loot}" '${config_dir}/'
+		done
 		rm -rf '${target_dir}/.staging'
 		mv -f '${target_dir}/fg-api.incoming' '${target_dir}/fg-api'
 		systemctl daemon-reload

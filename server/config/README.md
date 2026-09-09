@@ -68,6 +68,25 @@ Acquisition itself is independent of this optional loot config. Without
 `FG_LOOT_CONFIG`, earned chests stay owned but opening remains unavailable. This
 file's odds, quantities and revision are unchanged by the acquisition feature.
 
+## Invented chest tiers (`loot-tiers-v1.json`, not installed)
+
+`loot-tiers-v1.json` is an alternative, newly invented multi-table config,
+revision `tiers-2026-09-09-v1`. It is not original balance and is not installed;
+only one file can be loaded at a time through `FG_LOOT_CONFIG`.
+
+| Container | Key | Rewards |
+| --- | --- | --- |
+| `chest_0` | none | Gold x2 x1 (70%), Diamond x2 x1 (30%) |
+| `chest_1` | none | Gold x2 x2 (55%), Diamond x2 x1 (45%) |
+| `chest_2` | `chest_key_2` | Gold x2 x3 (40%), Diamond x2 x2 (60%) |
+
+`chest_0` keeps the shipped 70/30 balance, so loading this file instead does not
+change existing chests. The server grants only `chest_0`, and the client's card
+catalog and `Inventory.ConsumeCard` only recognize `chest_0`, so the `chest_1`,
+`chest_2` and `chest_key_2` tiers are reachable only if those items are granted
+by some future acquisition path and the client learns the new IDs.
+
+
 ## Opt-in installation (not performed)
 
 The executable already reads `FG_LOOT_CONFIG`. Unset/empty keeps container rules

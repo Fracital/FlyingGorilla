@@ -1,0 +1,31 @@
+{
+  "source": "user-authorized chest tier tables; new balance, not original",
+  "revision": "tiers-2026-09-09-v1",
+  "allowed_item_ids": ["chest_0", "chest_1", "chest_2", "chest_key_2", "gold_x2", "diamond_x2"],
+  "tables": [
+    {
+      "container_id": "chest_0",
+      "key_id": "",
+      "rewards": [
+        {"item_id": "gold_x2", "quantity": 1, "weight": 70},
+        {"item_id": "diamond_x2", "quantity": 1, "weight": 30}
+      ]
+    },
+    {
+      "container_id": "chest_1",
+      "key_id": "",
+      "rewards": [
+        {"item_id": "gold_x2", "quantity": 2, "weight": 55},
+        {"item_id": "diamond_x2", "quantity": 1, "weight": 45}
+      ]
+    },
+    {
+      "container_id": "chest_2",
+      "key_id": "chest_key_2",
+      "rewards": [
+        {"item_id": "gold_x2", "quantity": 3, "weight": 40},
+        {"item_id": "diamond_x2", "quantity": 2, "weight": 60}
+      ]
+    }
+  ]
+}

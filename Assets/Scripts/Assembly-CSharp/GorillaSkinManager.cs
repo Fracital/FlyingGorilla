@@ -46,6 +46,7 @@ public static class GorillaSkinManager
 
 	public static GorillaData FindDataById(int id)
 	{
+		Initialize();
 		return _skinSaveData.FindDataById(id);
 	}
 

@@ -21,12 +21,30 @@ public class UIView : MonoBehaviour
 
 	protected virtual void Awake()
 	{
-		canvasGroup = GetComponent<CanvasGroup>();
-		rectTransform = transform as RectTransform;
+		CacheComponents();
 		if (hideOnAwake)
 		{
+			// Alpha-hide too: a nested view whose parent deactivated itself first gets its
+			// Awake deferred, so SetActive alone can leave it drawn when the parent reopens.
+			if (canvasGroup)
+			{
+				canvasGroup.alpha = 0f;
+				canvasGroup.interactable = false;
+			}
 			gameObject.SetActive(false);
 			isHidden = true;
+		}
+	}
+
+	private void CacheComponents()
+	{
+		if (!canvasGroup)
+		{
+			canvasGroup = GetComponent<CanvasGroup>();
+		}
+		if (!rectTransform)
+		{
+			rectTransform = transform as RectTransform;
 		}
 	}
 
@@ -52,6 +70,7 @@ public class UIView : MonoBehaviour
 
 	public void Show(Vector2 speed)
 	{
+		CacheComponents();
 		if (canvasGroup)
 		{
 			canvasGroup.DOComplete();
@@ -96,15 +115,23 @@ public class UIView : MonoBehaviour
 
 	public void Hide(Vector2 speed)
 	{
+		CacheComponents();
 		if (isHidden)
 		{
 			return;
 		}
-		canvasGroup.interactable = false;
-		canvasGroup.DOFade(0f, 0.3f).OnComplete(delegate
+		if (canvasGroup)
+		{
+			canvasGroup.interactable = false;
+			canvasGroup.DOFade(0f, 0.3f).OnComplete(delegate
+			{
+				gameObject.SetActive(false);
+			});
+		}
+		else
 		{
 			gameObject.SetActive(false);
-		});
+		}
 		if (content)
 		{
 			content.DOAnchorPos(speed, 0.3f);

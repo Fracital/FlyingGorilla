@@ -15,15 +15,17 @@ public class RarityStar : MonoBehaviour
 
 	public void SetStars(int count)
 	{
-		// v3.10 bug: clamp ceiling is starImages.Length + 1, one past the last valid star index
-		int num = Mathf.Clamp(count, 0, starImages.Length + 1);
-		float num2 = ((count <= 0) ? 0f : 1f);
+		int filled = Mathf.Clamp(count, 0, starImages.Length);
+		float backgroundScale = ((count <= 0) ? HiddenScale : 1f);
 		for (int i = 0; i < starImages.Length; i++)
 		{
-			SetStarImage(starImages[i], i < num, (float)i * 0.1f + 0.3f);
-			backgrounds[i].DOComplete();
-			backgrounds[i].localScale = Vector3.one * HiddenScale;
-			backgrounds[i].DOScale(num2, 0.3f);
+			SetStarImage(starImages[i], i < filled, (float)i * 0.1f + 0.3f);
+			if (i < backgrounds.Length)
+			{
+				backgrounds[i].DOComplete();
+				backgrounds[i].localScale = Vector3.one * HiddenScale;
+				backgrounds[i].DOScale(backgroundScale, 0.3f);
+			}
 		}
 	}
 
@@ -33,11 +35,10 @@ public class RarityStar : MonoBehaviour
 		transform.DOComplete();
 		star.DOComplete();
 		transform.localScale = Vector3.one * HiddenScale;
-		float num = (isActive ? 1f : 0f);
-		transform.DOScale(num, 0.5f).SetDelay(delay);
+		transform.DOScale(isActive ? 1f : HiddenScale, 0.5f).SetDelay(delay);
 		Color color = star.color;
-		color.a -= 1f;
+		color.a = 0f;
 		star.color = color;
-		star.DOFade(num, 0.5f).SetDelay(delay);
+		star.DOFade(isActive ? 1f : 0f, 0.5f).SetDelay(delay);
 	}
 }

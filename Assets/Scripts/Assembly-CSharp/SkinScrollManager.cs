@@ -15,12 +15,14 @@ public class SkinScrollManager : MonoBehaviour
 	protected void ShowRarityEffect(int rarity)
 	{
 		skinSelectCamera.DOComplete();
-		skinSelectCamera.DOColor(rarityColors[rarity], 1f);
+		if (rarityColors.Length > 0)
+		{
+			skinSelectCamera.DOColor(rarityColors[Mathf.Clamp(rarity, 0, rarityColors.Length - 1)], 1f);
+		}
 		rarityStarUi.SetStars(rarity);
 		for (int i = 0; i < rarityEffects.Length; i++)
 		{
-			// v3.10 bug: subtracting the array length makes this condition always false, so no rarity effect ever activates.
-			rarityEffects[i].SetActive(i < rarity - rarityEffects.Length);
+			rarityEffects[i].SetActive(i < rarity);
 		}
 	}
 }

@@ -49,7 +49,7 @@ public class ObjectScrollView : MonoBehaviour
 		AlignmentAllItems();
 		SetCharacterActive();
 		_scrollClampMin = 0f;
-		_scrollClampMax = itemList.Count - 1;
+		_scrollClampMax = Mathf.Max(0, itemList.Count - 1);
 	}
 
 	public void AlignmentAllItems()
@@ -67,8 +67,9 @@ public class ObjectScrollView : MonoBehaviour
 
 	public void Select(int index)
 	{
-		_scrollPosition = intervalDistance * (float)index;
-		ChangeSelectCharacter(index);
+		int clamped = (itemList.Count > 0) ? Mathf.Clamp(index, 0, itemList.Count - 1) : 0;
+		_scrollPosition = intervalDistance * (float)clamped;
+		ChangeSelectCharacter(clamped);
 	}
 
 	public void SetPositionX(float posX)
@@ -76,18 +77,32 @@ public class ObjectScrollView : MonoBehaviour
 		_scrollPosition = posX;
 	}
 
+	private void Awake()
+	{
+		// Initialize() is driven from another component's Start, which can run before this one's.
+		_startPosition = transform.position;
+	}
+
 	private void Start()
 	{
-		_inversedScreenHeight = 1f / (float)Screen.height;
-		_startPosition = transform.position;
+		_inversedScreenHeight = GetInversedScreenHeight();
+	}
+
+	// Screen.height reports 0 on WebGL and mobile while the canvas is unlaid-out or backgrounded.
+	private static float GetInversedScreenHeight()
+	{
+		int height = Screen.height;
+		return (height > 0) ? (1f / (float)height) : 0f;
 	}
 
 	private void Update()
 	{
-		if (scrollLocked)
+		if (scrollLocked || itemList.Count == 0)
 		{
 			return;
 		}
+		_inversedScreenHeight = GetInversedScreenHeight();
+		float deltaTime = Time.deltaTime;
 		int selectedIndex = GetSelectedIndex();
 		if (ExistsInput())
 		{
@@ -100,9 +115,9 @@ public class ObjectScrollView : MonoBehaviour
 			float mouseX = Input.mousePosition.x;
 			float previousMouseX = _previousMousePosX;
 			_previousMousePosX = mouseX;
-			if (scrollSpaceMin <= normalizedMouseY && normalizedMouseY < scrollSpaceMax)
+			if (scrollSpaceMin <= normalizedMouseY && normalizedMouseY < scrollSpaceMax && deltaTime > 0f)
 			{
-				float speed = (_scrollSpeed - (mouseX - previousMouseX) * _inversedScreenHeight * scrollSpeedCoefficient / Time.deltaTime) * 0.5f;
+				float speed = (_scrollSpeed - (mouseX - previousMouseX) * _inversedScreenHeight * scrollSpeedCoefficient / deltaTime) * 0.5f;
 				_scrollSpeed = Mathf.Clamp(speed, 0f - maxSpeed, maxSpeed);
 			}
 		}
@@ -117,11 +132,19 @@ public class ObjectScrollView : MonoBehaviour
 			}
 			else
 			{
-				_scrollSpeed = scrollSpeed + ((scrollSpeed < 0f) ? (-1f) : 1f) * Time.deltaTime * -15f;
+				_scrollSpeed = scrollSpeed + ((scrollSpeed < 0f) ? (-1f) : 1f) * deltaTime * -15f;
 			}
 			isInputting = false;
 		}
-		_scrollPosition = Mathf.Clamp(_scrollPosition + _scrollSpeed * Time.deltaTime, (_scrollClampMin - 0.2f) * intervalDistance, intervalDistance * (_scrollClampMax + 0.2f));
+		if (!IsFinite(_scrollSpeed))
+		{
+			_scrollSpeed = 0f;
+		}
+		if (!IsFinite(_scrollPosition))
+		{
+			_scrollPosition = intervalDistance * (float)selectedIndex;
+		}
+		_scrollPosition = Mathf.Clamp(_scrollPosition + _scrollSpeed * deltaTime, (_scrollClampMin - 0.2f) * intervalDistance, intervalDistance * (_scrollClampMax + 0.2f));
 		transform.position = _startPosition - _scrollPosition * Vector3.right;
 		int newIndex = GetSelectedIndex();
 		if (selectedIndex != newIndex)
@@ -131,8 +154,13 @@ public class ObjectScrollView : MonoBehaviour
 		if (rotateSelectedObject)
 		{
 			// v3.10 rotates the pre-movement index, so the spin lags one frame behind the selection.
-			itemList[selectedIndex].transform.Rotate(Time.deltaTime * 90f * Vector3.up);
+			itemList[selectedIndex].transform.Rotate(deltaTime * 90f * Vector3.up);
 		}
+	}
+
+	private static bool IsFinite(float value)
+	{
+		return !float.IsNaN(value) && !float.IsInfinity(value);
 	}
 
 	private void ChangeSelectCharacter(int newIndex)
@@ -152,7 +180,11 @@ public class ObjectScrollView : MonoBehaviour
 
 	public int GetSelectedIndex()
 	{
-		return (int)Math.Round(_scrollPosition / intervalDistance);
+		if (itemList.Count == 0 || intervalDistance <= 0f || !IsFinite(_scrollPosition))
+		{
+			return 0;
+		}
+		return Mathf.Clamp((int)Math.Round(_scrollPosition / intervalDistance), 0, itemList.Count - 1);
 	}
 
 	private bool ExistsInput()

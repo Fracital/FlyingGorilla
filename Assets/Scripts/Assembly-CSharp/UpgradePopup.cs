@@ -21,7 +21,13 @@ public class UpgradePopup : UIView
 
 	private void OnEnable()
 	{
-		targetData = GorillaSkinManager.FindDataById(SkinSelectManager.Instance.selectedCharacterId);
+		// OnEnable also fires during scene load, before the skin scroll has a selection.
+		int selectedId = ((SkinSelectManager.Instance != null) ? SkinSelectManager.Instance.selectedCharacterId : GorillaSkinManager.SelectedCharacterId);
+		targetData = GorillaSkinManager.FindDataById(selectedId);
+		if (targetData == null)
+		{
+			return;
+		}
 		if (targetData.LevelUpCandyCost() <= targetData.Candy)
 		{
 			SetUpgradePopup();
@@ -58,6 +64,10 @@ public class UpgradePopup : UIView
 	public void TryUpgrade()
 	{
 		HidePopup();
+		if (targetData == null)
+		{
+			return;
+		}
 		int oldLevel = targetData.Level;
 		// v3.10 passes isPayCost: false, so the candy cost is never charged.
 		bool isSuccess = targetData.TryLevelUp(false, rewardedAdWatched);

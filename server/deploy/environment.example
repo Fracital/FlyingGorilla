@@ -3,7 +3,9 @@ FG_LISTEN=127.0.0.1:8787
 FG_DB_PATH=/var/lib/fg-api/state.db
 # Optional user-authorized replacement loot; install the file before enabling.
 # See server/config/README.md. Unset keeps rules disabled; invalid fails startup.
+# The config dir must be group-readable by fg-api or startup fails to open it.
 # FG_LOOT_CONFIG=/etc/fg-api/loot-replacement-v1.json
+# FG_LOOT_CONFIG=/etc/fg-api/loot-tiers-v1.json
 FG_REQUEST_TIMEOUT=5s
 FG_RATE_PER_MINUTE=120
 FG_RATE_CAPACITY=4096
