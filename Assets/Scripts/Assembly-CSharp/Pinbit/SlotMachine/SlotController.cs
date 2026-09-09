@@ -46,6 +46,8 @@ namespace Pinbit.SlotMachine
 		[SerializeField]
 		private bool autoStop;
 
+		private readonly List<Tween> pendingAutoStops = new List<Tween>();
+
 		private void Awake()
 		{
 			reelsController.Initialize(symbols.ConvertAll((SlotSymbol s) => s.prefab).ToArray());
@@ -84,6 +86,10 @@ namespace Pinbit.SlotMachine
 		{
 			if (chanceCount <= 0 && jackpotCount <= 0)
 			{
+				// Grade switching force-ends the spin below; queued auto-stop callbacks would
+				// otherwise fire afterwards, restart a spin and leave state parked non-zero,
+				// which permanently blocks Play() on auto-stop machines.
+				KillPendingAutoStops();
 				for (int i = 0; state != 0; i++)
 				{
 					DoNext();
@@ -92,6 +98,8 @@ namespace Pinbit.SlotMachine
 						break;
 					}
 				}
+				state = 0;
+				waitUntilTime = Time.time;
 				machineGrade = grade;
 				SetPayoutCells();
 				bodyMaterialSetter.SetBodyMaterials(grade);
@@ -172,11 +180,30 @@ namespace Pinbit.SlotMachine
 				if (autoStop)
 				{
 					waitUntilTime += 1.7f;
-					DOVirtual.DelayedCall(0.5f, DoNext);
-					DOVirtual.DelayedCall(1f, DoNext);
-					DOVirtual.DelayedCall(1.5f, DoNext);
+					KillPendingAutoStops();
+					pendingAutoStops.Add(DOVirtual.DelayedCall(0.5f, DoNext));
+					pendingAutoStops.Add(DOVirtual.DelayedCall(1f, DoNext));
+					pendingAutoStops.Add(DOVirtual.DelayedCall(1.5f, DoNext));
 				}
 			}
+		}
+
+		private void KillPendingAutoStops()
+		{
+			for (int i = 0; i < pendingAutoStops.Count; i++)
+			{
+				Tween tween = pendingAutoStops[i];
+				if (tween != null && tween.IsActive())
+				{
+					tween.Kill();
+				}
+			}
+			pendingAutoStops.Clear();
+		}
+
+		private void OnDisable()
+		{
+			KillPendingAutoStops();
 		}
 
 		public void DoNext()
