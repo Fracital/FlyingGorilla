@@ -210,7 +210,8 @@ public class GamePlayManager : MonoBehaviour
 
 	public void StageClear()
 	{
-		if (CurrentState != GameState.PlayingLevelMode || StageLevel < 1 || !attemptActive || attemptLevel != StageLevel)
+		// Banana Rush runs at StageLevel -1, so it must clear too; only endless (0) has no goal.
+		if (CurrentState != GameState.PlayingLevelMode || (StageLevel < 1 && StageLevel != -1) || !attemptActive || attemptLevel != StageLevel)
 		{
 			return;
 		}
