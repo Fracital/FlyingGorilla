@@ -68,6 +68,14 @@ public class GatchaController : MonoBehaviour
 		{
 			return;
 		}
+		// URP reads the missing data while formatting its own warning, so a stacked camera
+		// without Overlay-typed data throws once per frame instead of being skipped.
+		UniversalAdditionalCameraData data = thisCamera.GetUniversalAdditionalCameraData();
+		if (!data)
+		{
+			return;
+		}
+		data.renderType = CameraRenderType.Overlay;
 		if (!stack.Contains(thisCamera))
 		{
 			stack.Add(thisCamera);
@@ -85,8 +93,16 @@ public class GatchaController : MonoBehaviour
 		{
 			stack.Remove(thisCamera);
 		}
-		// A destroyed camera left in the stack makes URP's RenderCameraStack throw every frame.
-		stack.RemoveAll((Camera c) => !c);
+		stack.RemoveAll(IsUnrenderableOverlay);
+	}
+
+	private static bool IsUnrenderableOverlay(Camera camera)
+	{
+		if (!camera)
+		{
+			return true;
+		}
+		return !camera.TryGetComponent<UniversalAdditionalCameraData>(out UniversalAdditionalCameraData data) || data.renderType != CameraRenderType.Overlay;
 	}
 
 	private static List<Camera> GetMainCameraStack()
