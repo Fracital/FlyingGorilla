@@ -39,11 +39,70 @@
 #endif
     </div>
     <script>
-      window.addEventListener("load", function () {
-        if ("serviceWorker" in navigator) {
-          navigator.serviceWorker.register("ServiceWorker.js");
-        }
-      });
+      // FG_CACHE_GATE_BEGIN
+      function ensureGameCacheRetired(timeoutMs = 15000) {
+        if (!("serviceWorker" in navigator)) return Promise.resolve();
+        const version = 'fg-cache-retirement-20260908-1';
+        const workerUrl = new URL('ServiceWorker.js?v=' + version, document.baseURI);
+        const scope = new URL('./', workerUrl).href;
+        const serviceWorker = navigator.serviceWorker;
+        return new Promise(function (resolve, reject) {
+          let settled = false;
+          let registered = false;
+          let channel = null;
+          let probeTimer;
+          function closeProbe() {
+            clearTimeout(probeTimer);
+            if (channel) {
+              channel.port1.close();
+              channel.port2.close();
+              channel = null;
+            }
+          }
+          function finish(error) {
+            if (settled) return;
+            settled = true;
+            clearTimeout(deadline);
+            clearInterval(poll);
+            serviceWorker.removeEventListener('controllerchange', probe);
+            closeProbe();
+            if (error) reject(error);
+            else resolve();
+          }
+          function probe() {
+            const controller = serviceWorker.controller;
+            if (settled || !registered || channel || !controller ||
+                controller.state !== 'activated' || controller.scriptURL !== workerUrl.href) return;
+            channel = new MessageChannel();
+            channel.port1.onmessage = function (event) {
+              if (serviceWorker.controller === controller && event.data &&
+                  event.data.type === 'FG_RETIREMENT_VERSION' && event.data.version === version) {
+                finish();
+              } else {
+                closeProbe();
+              }
+            };
+            probeTimer = setTimeout(closeProbe, 750);
+            try {
+              controller.postMessage({ type: 'FG_RETIREMENT_VERSION' }, [channel.port2]);
+            } catch (error) {
+              finish(error);
+            }
+          }
+          const deadline = setTimeout(function () {
+            finish(new Error('Cache update timed out'));
+          }, timeoutMs);
+          const poll = setInterval(probe, 100);
+          serviceWorker.addEventListener('controllerchange', probe);
+          Promise.resolve().then(function () {
+            return serviceWorker.register(workerUrl.href, { scope: scope, updateViaCache: 'none' });
+          }).then(function () {
+            registered = true;
+            probe();
+          }).catch(finish);
+        });
+      }
+      // FG_CACHE_GATE_END
 
       var container = document.querySelector("#unity-container");
       var canvas = document.querySelector("#unity-canvas");
@@ -152,7 +211,15 @@
           alert(message);
         });
       };
-      document.body.appendChild(script);
+      // FG_CACHE_BOOT_BEGIN
+      ensureGameCacheRetired().then(function () {
+        document.body.appendChild(script);
+      }).catch(function (error) {
+        loadingBar.style.display = 'none';
+        unityShowBanner('Game update could not be verified. Check your connection, then reload this page once. Your saves have not been cleared.', 'error');
+        console.error('Game cache update failed', error);
+      });
+      // FG_CACHE_BOOT_END
     </script>
   </body>
 </html>

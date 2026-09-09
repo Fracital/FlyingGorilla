@@ -28,9 +28,15 @@ public class LeaderboardCell : FancyCell<PlayerLeaderboardEntry, Context>
 
 	public override void UpdateContent(PlayerLeaderboardEntry leaderboardData)
 	{
+		userNameText.supportRichText = false;
+		TMPro.TMP_Text nameTmp = userNameText.GetComponent<TMPro.TMP_Text>();
+		if (nameTmp) nameTmp.richText = false;
 		if (leaderboardData == null)
 		{
-			leaderboardData = new PlayerLeaderboardEntry();
+			placementText.text = "-";
+			userNameText.text = "Unranked";
+			scoreText.text = "-";
+			return;
 		}
 		placementText.text = string.Format("{0}", leaderboardData.Position + 1);
 		userNameText.text = leaderboardData.DisplayName ?? "";

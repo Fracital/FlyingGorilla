@@ -17,14 +17,15 @@ public class ClassSeparatedLeaderboard : MonoBehaviour
 	public int playerRank = -1;
 
 	private TimeSpan resetTime = TimeSpan.Zero;
+	private DateTime? nextReset;
 
 	public string resetTimeText = "";
 
 	private void UpdateResetTimeText()
 	{
-		// v3.10 bug: each refresh destructively subtracts a minute from resetTime instead of recomputing it.
-		resetTime = resetTime.Subtract(TimeSpan.FromMinutes(1.0));
-		resetTimeText = string.Format("{0:F0}h{1:00}m", resetTime.TotalHours, resetTime.Minutes);
+		resetTime = nextReset.HasValue ? nextReset.Value - DateTime.UtcNow : TimeSpan.Zero;
+		if (resetTime < TimeSpan.Zero) resetTime = TimeSpan.Zero;
+		resetTimeText = nextReset.HasValue ? string.Format("{0:F0}h{1:00}m", resetTime.TotalHours, resetTime.Minutes) : "—";
 		playerRank = Inventory.PlayerRank;
 		localizeStringEvent.RefreshString();
 	}
@@ -41,7 +42,7 @@ public class ClassSeparatedLeaderboard : MonoBehaviour
 			}
 			scrollView.UpdateData(res.Leaderboard);
 			scrollView.SelectCell(0);
-			resetTime = (res.NextReset - DateTime.UtcNow) ?? TimeSpan.Zero;
+			nextReset = res.NextReset;
 			UpdateResetTimeText();
 		});
 		PlayFabLeaderboard.GetClassSeparatedPlayerRanking(delegate(PlayerLeaderboardEntry x)

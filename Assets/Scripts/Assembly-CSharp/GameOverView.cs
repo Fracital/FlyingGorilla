@@ -15,6 +15,7 @@ public class GameOverView : UIView
 	public Text rankingText;
 
 	public LocalizedString congratulationMessage;
+	private int rankingRequestVersion;
 
 	private void Start()
 	{
@@ -24,6 +25,7 @@ public class GameOverView : UIView
 
 	public void ShowGameOver()
 	{
+		int version = ++rankingRequestVersion;
 		if (GamePlayManager.StageLevel != 0)
 		{
 			gameOverScoreText.text = LocalizationSafe.Get(failed);
@@ -39,9 +41,12 @@ public class GameOverView : UIView
 		{
 			PopupUI.ShowToast(LocalizationSafe.Get(congratulationMessage) + "! Best Score!");
 		}
-		if (PlayfabAuth.IsLoggedIn())
+		rankingText.text = "—";
+		PlayFabLeaderboard.GetEndlessPlayerRanking(x =>
 		{
-			PlayFabLeaderboard.GetEndlessPlayerRanking(x => rankingText.text = (x.Position + 1).ToString());
-		}
+			if (this && gameObject.activeInHierarchy && version == rankingRequestVersion
+				&& GamePlayManager.StageLevel == 0 && GamePlayManager.CurrentState == GameState.GameOver)
+				rankingText.text = x == null ? "—" : (x.Position + 1).ToString();
+		});
 	}
 }

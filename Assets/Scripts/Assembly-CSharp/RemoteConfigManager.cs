@@ -17,9 +17,7 @@ public class RemoteConfigManager : MonoBehaviour
 	{
 		if (!_isInitialized)
 		{
-			InitializeUnityRemoteConfig();
-			InitializeFirebaseRemoteConfig();
-			_isInitialized = true;
+			FetchDataAsync();
 		}
 	}
 
@@ -83,16 +81,14 @@ public class RemoteConfigManager : MonoBehaviour
 
 	public Task FetchDataAsync()
 	{
-#if UNITY_WEBGL && !UNITY_EDITOR
-		// PLATFORM SHIM: see InitializeFirebaseRemoteConfig.
-		return Task.CompletedTask;
-#else
-		Debug.Log("Fetching data...");
-		return FirebaseRemoteConfig.DefaultInstance.FetchAsync(TimeSpan.Zero).ContinueWithOnMainThread(delegate
+		var completion = new TaskCompletionSource<bool>();
+		RankedApi.Instance.FetchConfig(failure =>
 		{
-			FirebaseRemoteConfig.DefaultInstance.ActivateAsync();
+			_isInitialized = failure == null;
+			if (failure == null) completion.TrySetResult(true);
+			else completion.TrySetException(new InvalidOperationException(failure));
 		});
-#endif
+		return completion.Task;
 	}
 
 	private void ApplyRemoteSettings(ConfigResponse configResponse)

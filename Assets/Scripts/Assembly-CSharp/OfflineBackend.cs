@@ -67,30 +67,48 @@ public static class OfflineBackend
 		PlayFabOffline = false;
 	}
 
-	private static bool TryGet(string key, out Firebase.RemoteConfig.ConfigValue value)
+	private static Dictionary<string, string> RemoteValues = new Dictionary<string, string>();
+	private struct ConfigValue
 	{
-		value = default(Firebase.RemoteConfig.ConfigValue);
-#if UNITY_WEBGL && !UNITY_EDITOR
-		// PLATFORM SHIM: Firebase ships no WebGL native library, so merely touching
-		// FirebaseRemoteConfig runs a static initializer that throws
-		// DllNotFoundException('FirebaseCppApp-8_10_1') -> TypeInitializationException
-		// and makes the player upload a crash report on every call. Skip the type.
-		RemoteConfigOffline = true;
-		Warn("RemoteConfig", "Firebase native libraries are not available on WebGL");
-		return false;
-#else
-		try
+		public string StringValue;
+		public double DoubleValue { get { return double.Parse(StringValue, System.Globalization.CultureInfo.InvariantCulture); } }
+		public long LongValue { get { return long.Parse(StringValue, System.Globalization.CultureInfo.InvariantCulture); } }
+		public bool BooleanValue { get { return bool.Parse(StringValue); } }
+	}
+
+	public static bool ApplyConfig(RankedApi.ConfigValue[] values)
+	{
+		if (values == null) return false;
+		var next = new Dictionary<string, string>();
+		foreach (var entry in values)
 		{
-			value = Firebase.RemoteConfig.FirebaseRemoteConfig.DefaultInstance.GetValue(key);
-			return true;
+			if (entry == null || string.IsNullOrEmpty(entry.key) || entry.value == null || next.ContainsKey(entry.key)) return false;
+			object expected;
+			if (Defaults.TryGetValue(entry.key, out expected))
+			{
+				double number;
+				bool flag;
+				long integer;
+				if (expected is bool) { if (!bool.TryParse(entry.value, out flag)) return false; }
+				else if (expected is long) { if (!long.TryParse(entry.value, out integer)) return false; }
+				else if (!double.TryParse(entry.value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out number) || double.IsNaN(number) || double.IsInfinity(number) || number <= 0) return false;
+			}
+			next.Add(entry.key, entry.value);
 		}
-		catch (Exception ex)
-		{
-			RemoteConfigOffline = true;
-			Warn("RemoteConfig", ex.GetType().Name + ": " + ex.Message);
-			return false;
-		}
-#endif
+		foreach (string key in Defaults.Keys) if (!next.ContainsKey(key)) return false;
+		RemoteValues = next;
+		RemoteConfigOffline = false;
+		return true;
+	}
+
+	public static void MarkConfigUnavailable(string reason) { RemoteConfigOffline = true; Warn("RemoteConfig", reason); }
+
+	private static bool TryGet(string key, out ConfigValue value)
+	{
+		string text;
+		bool found = RemoteValues.TryGetValue(key, out text);
+		value = new ConfigValue { StringValue = text };
+		return found;
 	}
 
 	private static T Fallback<T>(string key, T explicitFallback)
@@ -105,7 +123,7 @@ public static class OfflineBackend
 
 	public static double GetDouble(string key, double fallback = 0.0)
 	{
-		Firebase.RemoteConfig.ConfigValue value;
+		ConfigValue value;
 		if (TryGet(key, out value))
 		{
 			try
@@ -125,7 +143,7 @@ public static class OfflineBackend
 
 	public static long GetLong(string key, long fallback = 0L)
 	{
-		Firebase.RemoteConfig.ConfigValue value;
+		ConfigValue value;
 		if (TryGet(key, out value))
 		{
 			try
@@ -143,7 +161,7 @@ public static class OfflineBackend
 
 	public static bool GetBool(string key, bool fallback = false)
 	{
-		Firebase.RemoteConfig.ConfigValue value;
+		ConfigValue value;
 		if (TryGet(key, out value))
 		{
 			try
@@ -162,7 +180,7 @@ public static class OfflineBackend
 	// Returns null when unavailable so callers can fall back to a local asset.
 	public static string GetString(string key)
 	{
-		Firebase.RemoteConfig.ConfigValue value;
+		ConfigValue value;
 		if (TryGet(key, out value))
 		{
 			try

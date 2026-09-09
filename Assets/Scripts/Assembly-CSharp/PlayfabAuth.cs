@@ -36,28 +36,38 @@ public class PlayfabAuth : MonoBehaviour
 
 	public static void Login(Action<LoginResult> successCallback, Action<PlayFabError> errorCallback)
 	{
-		LoginWithAndroidDeviceIDRequest request = new LoginWithAndroidDeviceIDRequest();
-		request.AndroidDeviceId = SystemInfo.deviceUniqueIdentifier;
-		request.CreateAccount = true;
-		request.InfoRequestParameters = _infoRequestParams;
-		PlayFabClientAPI.LoginWithAndroidDeviceID(request, delegate(LoginResult result)
+		SessionTicket = null;
+		DisplayName = Settings.PlayerName;
+		if (PlayFabInventory.PlayFabItemList == null) PlayFabInventory.PlayFabItemList = new System.Collections.Generic.List<ItemInstance>();
+		if (PlayFabInventory.Catalog == null) PlayFabInventory.Catalog = new System.Collections.Generic.List<CatalogItem>();
+		RankedApi.Instance.Connect(delegate(string failure)
 		{
-			SuccessHandler(result);
-			successCallback(result);
-		}, delegate(PlayFabError error)
-		{
-			ErrorHandler(error);
-			errorCallback(error);
+			if (failure != null)
+			{
+				OfflineBackend.MarkPlayFabOffline(failure);
+				errorCallback?.Invoke(new PlayFabError { ErrorMessage = failure });
+				return;
+			}
+			RankedApi.Player player = RankedApi.Instance.CurrentPlayer;
+			// Compatibility marker only; bearer credentials remain private to RankedApi.
+			SessionTicket = player.id;
+			DisplayName = player.display_name;
+			Inventory.PlayerRank = player.player_rank;
+			OfflineBackend.MarkPlayFabOnline();
+			PlayFabInventory.UpdateInventory(null, error => Debug.LogWarning("Inventory refresh failed; cached inventory retained. " + error.ErrorMessage));
+			successCallback?.Invoke(new LoginResult { PlayFabId = player.id, SessionTicket = SessionTicket });
 		});
 	}
 
 	public static void UpdateUserName(string name)
 	{
-		UpdateUserTitleDisplayNameRequest request = new UpdateUserTitleDisplayNameRequest();
-		request.DisplayName = name;
-		PlayFabClientAPI.UpdateUserTitleDisplayName(request, delegate
+		Settings.PlayerName = name;
+		Settings.FinishSetting();
+		DisplayName = name;
+		RankedApi.Instance.UpdateName(delegate(string failure)
 		{
-		}, ErrorHandler);
+			if (failure != null) PopupUI.ShowToast("Name saved locally; ranked name sync failed");
+		});
 	}
 
 	private static void SuccessHandler(LoginResult result)

@@ -24,6 +24,9 @@ public class GamePlayManager : MonoBehaviour
 	public GameObject playerPrefab;
 
 	private PlayerController playerController;
+	private int attemptVersion;
+	private int attemptLevel;
+	private bool attemptActive;
 
 	private float gorillaStartPosition;
 
@@ -53,13 +56,14 @@ public class GamePlayManager : MonoBehaviour
 
 	public static void SetStageLevel(int level)
 	{
+		if (StageLevel != level && Instance) Instance.InvalidateAttempt();
 		StageLevel = level;
 	}
 
 	// Not random despite the name: advances to the first uncleared level.
 	public static void SetNextRandomLevel()
 	{
-		StageLevel = GetClearedLevel() + 1;
+		SetStageLevel(GetClearedLevel() + 1);
 	}
 
 	public static int GetClearedLevel()
@@ -89,20 +93,43 @@ public class GamePlayManager : MonoBehaviour
 		// the same guard covers advancing before any level was selected.
 		if (StageLevel < 1)
 		{
-			StageLevel = GetClearedLevel() + 1;
+			SetStageLevel(GetClearedLevel() + 1);
 			return;
 		}
-		StageLevel++;
+		SetStageLevel(StageLevel + 1);
 	}
 
 	private void Awake()
 	{
 		Instance = this;
+		CurrentState = GameState.Prepare;
 		playerController = Instantiate(playerPrefab, new Vector3(0f, 1f, 0f), Quaternion.identity).GetComponent<PlayerController>();
-		if (GameController.Instance)
-		{
-			playerController.Pause();
-		}
+		playerController.Pause();
+	}
+
+	private void InvalidateAttempt()
+	{
+		attemptVersion++;
+		attemptActive = false;
+		if (playerController) playerController.Pause();
+		if (Instance == this) CurrentState = GameState.Prepare;
+	}
+
+	private void OnDestroy()
+	{
+		InvalidateAttempt();
+		if (Instance == this) Instance = null;
+	}
+
+	private void OnDisable()
+	{
+		InvalidateAttempt();
+	}
+
+	public void SuspendForSceneTransition()
+	{
+		InvalidateAttempt();
+		playerController.Pause();
 	}
 
 	private void Start()
@@ -119,7 +146,9 @@ public class GamePlayManager : MonoBehaviour
 
 	public void StartSeedLevelWithoutLoadScene()
 	{
-		CurrentState = GameState.PlayingLevelMode;
+		InvalidateAttempt();
+		CurrentState = GameState.Prepare;
+		playerController.Pause();
 		playerController.Restart();
 		stage.Initialize(StageLevel);
 		UIManager.Instance.ShowGamePlayUi();
@@ -147,6 +176,9 @@ public class GamePlayManager : MonoBehaviour
 
 	public void GameOver()
 	{
+		if (CurrentState == GameState.GameOver || CurrentState == GameState.LevelClear) return;
+		if (attemptLevel == 0 && attemptActive) PlayFabSendScore.PostEndlessModeScore((int)Score.GetScore());
+		InvalidateAttempt();
 		CurrentState = GameState.GameOver;
 		OnGameOver.Invoke();
 		AudioManager.Instance.StopBgm();
@@ -154,17 +186,11 @@ public class GamePlayManager : MonoBehaviour
 		if (StageLevel == 0)
 		{
 			Score.SetBestScore();
-			if (PlayfabAuth.IsLoggedIn())
-			{
-				PlayFabSendScore.PostEndlessModeScore((int)Score.GetScore());
-			}
-			else
-			{
-				PopupUI.ShowToast("Must be logged in to send score!");
-			}
 		}
+		int failedVersion = attemptVersion;
 		DOVirtual.DelayedCall(2f, delegate
 		{
+			if (!this || Instance != this || !isActiveAndEnabled || attemptVersion != failedVersion || CurrentState != GameState.GameOver) return;
 			UIManager.Instance.ShowGameOverView();
 			AchievementManager.Instance.SendPlay();
 			// v3.10 fires this twice per game over: once here, then again inside the mode branch below.
@@ -184,22 +210,22 @@ public class GamePlayManager : MonoBehaviour
 
 	public void StageClear()
 	{
-		if (CurrentState == GameState.GameOver)
+		if (CurrentState != GameState.PlayingLevelMode || StageLevel < 1 || !attemptActive || attemptLevel != StageLevel)
 		{
 			return;
 		}
+		CurrentState = GameState.LevelClear;
+		attemptActive = false;
+		attemptVersion++;
 		MMVibrationManager.Haptic(HapticTypes.Success);
-		if (StageLevel > _clearedLevel)
+		if (StageLevel > GetClearedLevel())
 		{
 			_clearedLevel = StageLevel;
 			PlayerPrefs.SetInt("ClearedStage", _clearedLevel);
+			PlayFabSendScore.PostLevelModeResult(_clearedLevel);
 			AnalyticsEvent.LevelComplete("levelMode", _clearedLevel);
 			FirebaseAnalyticsManager.Instance.LevelModeEnd(_clearedLevel, 1f);
-			PlayFabSendScore.PostLevelModeResult(_clearedLevel);
-			if (GameServices.IsInitialized())
-			{
-				GameServices.ReportScore(_clearedLevel, "Level");
-			}
+			PlayerPrefs.Save();
 		}
 		AchievementManager.Instance.SendPlay();
 		CurrentState = GameState.LevelClear;
@@ -208,6 +234,8 @@ public class GamePlayManager : MonoBehaviour
 
 	public void PrepareGame()
 	{
+		InvalidateAttempt();
+		playerController.Pause();
 		if (StageLevel == -1)
 		{
 			PrepareBananaRush();
@@ -226,6 +254,18 @@ public class GamePlayManager : MonoBehaviour
 
 	public void GameStart()
 	{
+		if (!isActiveAndEnabled || Instance != this || CurrentState != GameState.Prepare || attemptActive) return;
+		InvalidateAttempt();
+		CurrentState = GameState.Prepare;
+		playerController.Pause();
+		attemptLevel = StageLevel;
+		BeginPlaying();
+	}
+
+	private void BeginPlaying()
+	{
+		attemptActive = true;
+		attemptLevel = StageLevel;
 		CurrentState = ((StageLevel != 0) ? GameState.PlayingLevelMode : GameState.PlayingEndless);
 		Score.ResetScore();
 		startGold = Inventory.Gold.Value;

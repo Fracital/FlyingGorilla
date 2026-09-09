@@ -1,0 +1,15 @@
+{
+  "source": "user-authorized replacement for lost loot table; new balance, not original",
+  "revision": "replacement-2026-09-08-v1",
+  "allowed_item_ids": ["chest_0", "gold_x2", "diamond_x2"],
+  "tables": [
+    {
+      "container_id": "chest_0",
+      "key_id": "",
+      "rewards": [
+        {"item_id": "gold_x2", "quantity": 1, "weight": 70},
+        {"item_id": "diamond_x2", "quantity": 1, "weight": 30}
+      ]
+    }
+  ]
+}

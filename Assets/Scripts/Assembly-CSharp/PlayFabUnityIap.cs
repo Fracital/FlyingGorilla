@@ -147,34 +147,10 @@ public class PlayFabUnityIap : IStoreListener
 
 	public PurchaseProcessingResult ProcessPurchase(PurchaseEventArgs e)
 	{
-		if (IsInitialized)
-		{
-			if (e.purchasedProduct == null)
-			{
-				PopupUI.ShowToast("Attempted to process purchase with unknown product. Ignoring");
-				return PurchaseProcessingResult.Complete;
-			}
-			if (string.IsNullOrEmpty(e.purchasedProduct.receipt))
-			{
-				PopupUI.ShowToast("Attempted to process purchase with no receipt: Ignoring");
-				return PurchaseProcessingResult.Complete;
-			}
-			Debug.Log("Processing transaction: " + e.purchasedProduct.transactionID);
-			GooglePurchase googlePurchase = GooglePurchase.FromJson(e.purchasedProduct.receipt);
-			ValidateGooglePlayPurchaseRequest request = new ValidateGooglePlayPurchaseRequest();
-			request.CurrencyCode = e.purchasedProduct.metadata.isoCurrencyCode;
-			request.PurchasePrice = (uint)(e.purchasedProduct.metadata.localizedPrice * 100m);
-			request.ReceiptJson = googlePurchase.PayloadData.json;
-			request.Signature = googlePurchase.PayloadData.signature;
-			PlayFabClientAPI.ValidateGooglePlayPurchase(request, delegate
-			{
-				Debug.Log("Validation successful!");
-			}, delegate(PlayFabError error)
-			{
-				Debug.Log("Validation failed: " + error.GenerateErrorReport());
-			});
-		}
-		return PurchaseProcessingResult.Complete;
+		const string message = "Receipt validation unavailable; purchase remains pending and no items were granted";
+		Debug.LogWarning(message);
+		if (Application.isPlaying && PopupUI.Instance && PopupUI.Instance.toast) PopupUI.ShowToast(message);
+		return PurchaseProcessingResult.Pending;
 	}
 
 	public void OnPurchaseFailed(Product product, PurchaseFailureReason failureReason)

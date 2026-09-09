@@ -92,22 +92,23 @@ public class Inventory
 	{
 		// OFFLINE SHIM: v3.10 used .First(), which throws InvalidOperationException on an empty
 		// OFFLINE SHIM: sequence, so offline any card tap crashed before reaching PlayFab.
-		ItemInstance itemInstance = PlayFabInventory.PlayFabItemList.FirstOrDefault((ItemInstance x) => x.ItemId == cardData.cardId);
-		CatalogItem catalogItem = PlayFabInventory.Catalog.FirstOrDefault((CatalogItem x) => x.ItemId == cardData.cardId);
-		if (itemInstance == null || catalogItem == null)
+		if (cardData == null || string.IsNullOrEmpty(cardData.cardId)) return;
+		bool knownConsumable = cardData.cardId == "gold_x2" || cardData.cardId == "diamond_x2";
+		bool knownContainer = cardData.cardId == "chest_0";
+		ItemInstance itemInstance = PlayFabInventory.PlayFabItemList?.FirstOrDefault((ItemInstance x) => x.ItemId == cardData.cardId && x.RemainingUses.GetValueOrDefault() > 0);
+		CatalogItem catalogItem = PlayFabInventory.Catalog?.FirstOrDefault((CatalogItem x) => x.ItemId == cardData.cardId);
+		if (itemInstance == null || (catalogItem == null && !knownConsumable && !knownContainer))
 		{
 			OfflineBackend.Warn("PlayFab:ConsumeCard", "card not owned or catalog unavailable");
 			return;
 		}
 		string itemInstanceId = itemInstance.ItemInstanceId;
-		if (catalogItem.Container != null)
+		if (knownContainer || (catalogItem != null && catalogItem.Container != null))
 		{
 			PlayFabInventory.OpenContainer(itemInstanceId, delegate(UnlockContainerItemResult result)
 			{
 				ContainerOpenSuccess(result);
-			}, delegate
-			{
-			});
+			}, ReportCardError);
 		}
 		else
 		{
@@ -121,10 +122,14 @@ public class Inventory
 				{
 					Diamond.Earn(Diamond.Value);
 				}
-			}, delegate
-			{
-			});
+			}, ReportCardError);
 		}
+	}
+
+	private static void ReportCardError(PlayFab.PlayFabError error)
+	{
+		OfflineBackend.Warn("PlayFab:CardOperation", error.ErrorMessage);
+		if (PopupUI.Instance && PopupUI.Instance.toast) PopupUI.ShowToast(error.ErrorMessage);
 	}
 
 	private static void ContainerOpenSuccess(UnlockContainerItemResult result)

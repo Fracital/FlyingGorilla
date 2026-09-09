@@ -22,6 +22,12 @@ public class LeaderboardUiManager : MonoBehaviour
 	private UIView uiView;
 
 	private string currentLeaderboardName;
+	private int requestVersion;
+
+	private void OnDisable()
+	{
+		requestVersion++;
+	}
 
 	private void Start()
 	{
@@ -39,12 +45,9 @@ public class LeaderboardUiManager : MonoBehaviour
 			uiView = GetComponent<UIView>();
 		}
 		uiView.Show();
-		if (!(leaderboardName == currentLeaderboardName))
-		{
-			currentLeaderboardName = leaderboardName;
-			UpdateUiStyle(currentLeaderboardName);
-			UpdateLeaderBoard(currentLeaderboardName);
-		}
+		currentLeaderboardName = leaderboardName;
+		UpdateUiStyle(currentLeaderboardName);
+		UpdateLeaderBoard(currentLeaderboardName);
 	}
 
 	private void UpdateUiStyle(string leaderboardName)
@@ -62,20 +65,24 @@ public class LeaderboardUiManager : MonoBehaviour
 
 	private void UpdateLeaderBoard(string leaderboardName)
 	{
-		PlayFabLeaderboard.FetchLeaderboard(GetLeaderboardResult, leaderboardName);
-		PlayFabLeaderboard.FetchPlayerRanking(GetPlayerRankingResult, leaderboardName);
+		int version = ++requestVersion;
+		userCell.UpdateContent(null);
+		scrollView.UpdateData(new List<PlayerLeaderboardEntry>());
+		PlayFabLeaderboard.FetchLeaderboard(delegate(GetLeaderboardResult result)
+		{
+			if (this && isActiveAndEnabled && version == requestVersion && currentLeaderboardName == leaderboardName) GetLeaderboardResult(result);
+		}, leaderboardName);
+		PlayFabLeaderboard.FetchPlayerRanking(delegate(PlayerLeaderboardEntry result)
+		{
+			if (this && isActiveAndEnabled && version == requestVersion && currentLeaderboardName == leaderboardName) GetPlayerRankingResult(result);
+		}, leaderboardName);
 	}
 
 	private void GetLeaderboardResult(GetLeaderboardResult res)
 	{
-		while (res.Leaderboard.Count <= 19)
-		{
-			PlayerLeaderboardEntry playerLeaderboardEntry = new PlayerLeaderboardEntry();
-			playerLeaderboardEntry.Position = res.Leaderboard.Count + 1;
-			res.Leaderboard.Add(playerLeaderboardEntry);
-		}
 		scrollView.UpdateData(res.Leaderboard);
-		scrollView.SelectCell(0);
+		if (res.Leaderboard.Count > 0) scrollView.SelectCell(0);
+		if (currentLeaderboardName == "LevelMode" || !res.NextReset.HasValue) return;
 		resetTime = (res.NextReset - DateTime.UtcNow) ?? TimeSpan.Zero;
 		UpdateResetTimeText();
 	}

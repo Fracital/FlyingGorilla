@@ -18,110 +18,60 @@ public class PlayFabInventory
 
 	public static UnityEvent OnInventoryUpdated = new UnityEvent();
 
+	internal static void ApplyInventorySnapshot(RankedApi.InventoryItem[] items)
+	{
+		PlayFabItemList = items.Select(item => new ItemInstance { ItemId = item.item_id, ItemInstanceId = item.instance_id, RemainingUses = item.remaining_uses }).ToList();
+	}
+
 	public static void UpdateInventory(Action<GetUserInventoryResult> resultCallback, Action<PlayFabError> errorCallback)
 	{
-		// OFFLINE SHIM: offline the callbacks never fired, leaving callers waiting.
-		if (!PlayFabClientAPI.IsClientLoggedIn())
+		RankedApi.Instance.GetInventory((items, failure) =>
 		{
-			OfflineBackend.Warn("PlayFab:GetUserInventory", "inventory stays empty");
-			if (PlayFabItemList == null)
-			{
-				PlayFabItemList = new List<ItemInstance>();
-			}
+			if (failure != null) { errorCallback?.Invoke(new PlayFabError { ErrorMessage = failure }); return; }
+			ApplyInventorySnapshot(items);
+			resultCallback?.Invoke(new GetUserInventoryResult { Inventory = PlayFabItemList });
 			OnInventoryUpdated.Invoke();
-			return;
-		}
-		GetUserInventoryRequest request = new GetUserInventoryRequest();
-		PlayFabClientAPI.GetUserInventory(request, delegate(GetUserInventoryResult result)
-		{
-			PlayFabItemList = result.Inventory;
-			Debug.Log(PlayFabItemList);
-			resultCallback(result);
-			OnInventoryUpdated.Invoke();
-		}, delegate(PlayFabError error)
-		{
-			errorCallback(error);
 		});
 	}
 
 	public static void ConsumeItem(string itemInstanceId, Action<ConsumeItemResult> successCallback, Action<PlayFabError> errorCallback)
 	{
-		// OFFLINE SHIM: offline, report failure instead of silently doing nothing so callers
-		// OFFLINE SHIM: do not credit an item that was never consumed server-side.
-		if (!PlayFabClientAPI.IsClientLoggedIn())
+		RankedApi.Instance.ConsumeItem(itemInstanceId, (item, failure) =>
 		{
-			OfflineBackend.Warn("PlayFab:ConsumeItem", "consume rejected while offline");
-			if (errorCallback != null)
-			{
-				errorCallback(new PlayFabError());
-			}
-			return;
-		}
-		ConsumeItemRequest request = new ConsumeItemRequest();
-		request.ItemInstanceId = itemInstanceId;
-		request.ConsumeCount = 1;
-		PlayFabClientAPI.ConsumeItem(request, delegate(ConsumeItemResult result)
-		{
-			successCallback(result);
-			UpdateInventory(delegate
-			{
-			}, delegate
-			{
-			});
-		}, delegate(PlayFabError error)
-		{
-			ErrorHandler(error);
-			errorCallback(error);
+			if (failure != null) { errorCallback?.Invoke(new PlayFabError { ErrorMessage = failure }); return; }
+			var cached = PlayFabItemList.FirstOrDefault(value => value.ItemInstanceId == item.instance_id);
+			if (cached != null) cached.RemainingUses = item.remaining_uses;
+			successCallback?.Invoke(new ConsumeItemResult { ItemInstanceId = item.instance_id, RemainingUses = item.remaining_uses });
+			UpdateInventory(null, errorCallback);
 		});
 	}
 
 	public static void OpenContainer(string itemInstanceId, Action<UnlockContainerItemResult> successCallback, Action<PlayFabError> errorCallback)
 	{
-		// OFFLINE SHIM: offline, report failure rather than hanging the card-open flow.
-		if (!PlayFabClientAPI.IsClientLoggedIn())
+		OpenContainer(itemInstanceId, "", successCallback, errorCallback);
+	}
+
+	public static void OpenContainer(string itemInstanceId, string keyInstanceId, Action<UnlockContainerItemResult> successCallback, Action<PlayFabError> errorCallback)
+	{
+		RankedApi.Instance.OpenContainer(itemInstanceId, keyInstanceId, (reply, failure) =>
 		{
-			OfflineBackend.Warn("PlayFab:OpenContainer", "container open rejected while offline");
-			if (errorCallback != null)
+			if (failure != null) { errorCallback?.Invoke(new PlayFabError { ErrorMessage = failure }); return; }
+			PlayFabItemList = reply.inventory.Select(item => new ItemInstance { ItemId = item.item_id, ItemInstanceId = item.instance_id, RemainingUses = item.remaining_uses }).ToList();
+			successCallback?.Invoke(new UnlockContainerItemResult
 			{
-				errorCallback(new PlayFabError());
-			}
-			return;
-		}
-		UnlockContainerInstanceRequest request = new UnlockContainerInstanceRequest();
-		request.ContainerItemInstanceId = itemInstanceId;
-		PlayFabClientAPI.UnlockContainerInstance(request, delegate(UnlockContainerItemResult result)
-		{
-			successCallback(result);
-			UpdateInventory(delegate
-			{
-			}, delegate
-			{
+				UnlockedItemInstanceId = reply.container.instance_id,
+				UnlockedWithItemInstanceId = reply.key?.instance_id,
+				GrantedItems = reply.granted_items.Select(item => new ItemInstance { ItemId = item.item_id, ItemInstanceId = item.instance_id, RemainingUses = item.remaining_uses }).ToList(),
+				VirtualCurrency = new Dictionary<string, uint>()
 			});
-		}, delegate(PlayFabError error)
-		{
-			ErrorHandler(error);
-			errorCallback(error);
+			OnInventoryUpdated.Invoke();
+			UpdateInventory(null, errorCallback);
 		});
 	}
 
 	public static void UpdateCatalog()
 	{
-		// OFFLINE SHIM: offline Catalog stayed null, and every consumer of it dereferenced.
-		if (!PlayFabClientAPI.IsClientLoggedIn())
-		{
-			OfflineBackend.Warn("PlayFab:GetCatalogItems", "empty catalog, IAP disabled");
-			Catalog = new List<CatalogItem>();
-			return;
-		}
-		GetCatalogItemsRequest request = new GetCatalogItemsRequest();
-		PlayFabClientAPI.GetCatalogItems(request, delegate(GetCatalogItemsResult result)
-		{
-			Catalog = result.Catalog;
-			PlayFabUnityIap.InitializeUnityIAPWithPlayFabCatalog(Catalog);
-		}, delegate(PlayFabError error)
-		{
-			Debug.LogError(error.GenerateErrorReport());
-		});
+		RankedApi.Instance.UnavailableFeature("/catalog", false, failure => OfflineBackend.Warn("Catalog", failure));
 	}
 
 	private static void SuccessHandler(ConsumeItemResult result)

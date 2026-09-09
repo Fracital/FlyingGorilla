@@ -118,6 +118,7 @@ public class UIManager : MonoBehaviour
 			return;
 		}
 		isLoadingLevel = true;
+		if (GamePlayManager.Instance) GamePlayManager.Instance.SuspendForSceneTransition();
 		// A level load supersedes a pending casino entry; left set, it reopens the casino on the next Title load.
 		TitleManager.IsShowLottery = false;
 		if (!isAdShowedInThisScene)

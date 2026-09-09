@@ -1,39 +1,24 @@
-#if USE_DATA_CACHING
-const cacheName = {{{JSON.stringify(COMPANY_NAME + "-" + PRODUCT_NAME + "-" + PRODUCT_VERSION )}}};
-const contentToCache = [
-    "Build/{{{ LOADER_FILENAME }}}",
-    "Build/{{{ FRAMEWORK_FILENAME }}}",
-    "Build/{{{ DATA_FILENAME }}}",
-    "Build/{{{ CODE_FILENAME }}}",
-    "TemplateData/style.css"
+const RETIREMENT_VERSION = 'fg-cache-retirement-20260908-1';
+const LEGACY_CACHE_PREFIX = 'Pinbit-FlyingGorilla-';
 
-];
-#endif
-
-self.addEventListener('install', function (e) {
-    console.log('[Service Worker] Install');
-    
-#if USE_DATA_CACHING
-    e.waitUntil((async function () {
-      const cache = await caches.open(cacheName);
-      console.log('[Service Worker] Caching all: app shell and content');
-      await cache.addAll(contentToCache);
-    })());
-#endif
+self.addEventListener('install', function (event) {
+  event.waitUntil(self.skipWaiting());
 });
 
-#if USE_DATA_CACHING
-self.addEventListener('fetch', function (e) {
-    e.respondWith((async function () {
-      let response = await caches.match(e.request);
-      console.log(`[Service Worker] Fetching resource: ${e.request.url}`);
-      if (response) { return response; }
-
-      response = await fetch(e.request);
-      const cache = await caches.open(cacheName);
-      console.log(`[Service Worker] Caching new resource: ${e.request.url}`);
-      cache.put(e.request, response.clone());
-      return response;
-    })());
+self.addEventListener('activate', function (event) {
+  event.waitUntil((async function () {
+    const names = await caches.keys();
+    await Promise.all(names.filter(function (name) {
+      return name.startsWith(LEGACY_CACHE_PREFIX);
+    }).map(function (name) {
+      return caches.delete(name);
+    }));
+    await self.clients.claim();
+  })());
 });
-#endif
+
+self.addEventListener('message', function (event) {
+  if (event.data && event.data.type === 'FG_RETIREMENT_VERSION' && event.ports[0]) {
+    event.ports[0].postMessage({ type: 'FG_RETIREMENT_VERSION', version: RETIREMENT_VERSION });
+  }
+});

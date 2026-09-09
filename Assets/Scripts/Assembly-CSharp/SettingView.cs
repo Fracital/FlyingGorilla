@@ -58,6 +58,8 @@ public class SettingView : UIView
 		graphicSwitch.SetSwitch(Settings.graphicValue == 1);
 		vibrationSwitch.SetSwitch(Settings.Vibration);
 		EnsureFrameRateField();
+		if (_nameLegacy && _nameLegacy.textComponent) _nameLegacy.textComponent.supportRichText = false;
+		if (_nameTmp && _nameTmp.textComponent) _nameTmp.textComponent.richText = false;
 		RefreshFrameRateField();
 		// Built last so the level row is parked below the Max FPS row.
 		RefreshLevelEditorVisibility();
@@ -113,7 +115,11 @@ public class SettingView : UIView
 		// Re-evaluate the gate so the level row appears/disappears on rename
 		// without needing the settings panel to be reopened.
 		RefreshLevelEditorVisibility();
-		PlayfabAuth.UpdateUserName(name);
+		PlayfabAuth.DisplayName = name;
+		RankedApi.Instance.UpdateName(delegate(string failure)
+		{
+			if (failure != null) PopupUI.ShowToast("Name saved locally; ranked name sync failed");
+		});
 	}
 
 	public void SetControlSensitivity()

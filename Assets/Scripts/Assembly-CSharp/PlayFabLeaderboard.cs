@@ -6,6 +6,24 @@ using UnityEngine;
 
 public class PlayFabLeaderboard : MonoBehaviour
 {
+	private const string RankedPrefix = "ranked:";
+
+	private static PlayerLeaderboardEntry Map(RankedApi.Entry entry, string board)
+	{
+		return new PlayerLeaderboardEntry { PlayFabId = RankedPrefix + board + ":" + entry.player_id, DisplayName = entry.display_name, StatValue = entry.score, Position = entry.position };
+	}
+
+	public static string BoardQuery(string board)
+	{
+		if (board == "LevelMode") return "";
+		if (board == "SlotMachineLevel") return "&mode=slot";
+		if (board == "EndlessModeScore") return "&mode=endless";
+		int rank;
+		if (board != null && board.StartsWith("EndlessModeScore", StringComparison.Ordinal) && int.TryParse(board.Substring(16), out rank) && rank >= 0)
+			return "&mode=endless&class=" + rank;
+		return null;
+	}
+
 	// OFFLINE SHIM: helper with no v3.10 counterpart; lets offline callers render an empty board.
 	private static GetLeaderboardResult EmptyLeaderboard()
 	{
@@ -16,57 +34,34 @@ public class PlayFabLeaderboard : MonoBehaviour
 
 	public static void FetchLeaderboard(Action<GetLeaderboardResult> callback, string leaderboardName, int startPosition = 0, int maxResultCount = 100)
 	{
-		// OFFLINE SHIM: v3.10 fired this unconditionally and left the error delegate empty,
-		// OFFLINE SHIM: so an unreachable backend never invoked the callback and the
-		// OFFLINE SHIM: leaderboard UI waited forever. Offline we call back with an empty board.
-		if (!PlayFabClientAPI.IsClientLoggedIn())
+		string query = BoardQuery(leaderboardName);
+		if (query == null)
 		{
-			OfflineBackend.Warn("PlayFab:GetLeaderboard", "returning empty leaderboard");
+			PopupUI.ShowToast("This leaderboard is unavailable");
 			callback(EmptyLeaderboard());
 			return;
 		}
-		GetLeaderboardRequest request = new GetLeaderboardRequest();
-		request.StatisticName = leaderboardName;
-		request.StartPosition = startPosition;
-		request.MaxResultsCount = maxResultCount;
-		PlayFabClientAPI.GetLeaderboard(request, delegate(GetLeaderboardResult result)
+		RankedApi.Instance.Board(query, maxResultCount, startPosition, delegate(RankedApi.Entry[] entries, string failure)
 		{
+			GetLeaderboardResult result = EmptyLeaderboard();
+			foreach (RankedApi.Entry entry in entries) if (entry != null) result.Leaderboard.Add(Map(entry, leaderboardName));
+			if (failure != null) PopupUI.ShowToast("Ranked leaderboard unavailable: " + failure);
 			callback(result);
-		}, delegate(PlayFabError error)
-		{
-			// OFFLINE SHIM: v3.10 swallowed this; surface it and unblock the UI.
-			OfflineBackend.MarkPlayFabOffline(error.GenerateErrorReport());
-			callback(EmptyLeaderboard());
 		});
 	}
 
 	public static void FetchPlayerRanking(Action<PlayerLeaderboardEntry> callback, string leaderboardName)
 	{
-		// OFFLINE SHIM: v3.10 indexed Leaderboard[0] with no count check (IndexOutOfRange on an
-		// OFFLINE SHIM: empty board) and left the error delegate empty. Offline we skip the
-		// OFFLINE SHIM: callback so the caller keeps its authored placeholder text.
-		if (!PlayFabClientAPI.IsClientLoggedIn())
+		string query = BoardQuery(leaderboardName);
+		if (query == null)
 		{
-			OfflineBackend.Warn("PlayFab:GetLeaderboardAroundPlayer", "no player ranking available");
+			callback(null);
 			return;
 		}
-		GetLeaderboardAroundPlayerRequest request = new GetLeaderboardAroundPlayerRequest();
-		request.StatisticName = leaderboardName;
-		request.MaxResultsCount = 1;
-		PlayFabClientAPI.GetLeaderboardAroundPlayer(request, delegate(GetLeaderboardAroundPlayerResult result)
+		RankedApi.Instance.MyBoard(query, delegate(RankedApi.Entry entry, string failure)
 		{
-			if (result.Leaderboard != null && result.Leaderboard.Count > 0)
-			{
-				callback(result.Leaderboard[0]);
-			}
-			else
-			{
-				// OFFLINE SHIM: empty board would have thrown IndexOutOfRangeException in v3.10.
-				OfflineBackend.Warn("PlayFab:PlayerRanking", "player has no ranked entry");
-			}
-		}, delegate(PlayFabError error)
-		{
-			OfflineBackend.MarkPlayFabOffline(error.GenerateErrorReport());
+			if (failure != null) PopupUI.ShowToast("Your ranked position is unavailable: " + failure);
+			callback(entry == null ? null : Map(entry, leaderboardName));
 		});
 	}
 

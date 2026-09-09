@@ -30,6 +30,8 @@ public class PlayerController : MonoBehaviour
 	private ParticleSystem _speedParticle;
 
 	private bool _stop;
+	private bool physicsPaused;
+	private bool resumeKinematic;
 
 	private float _currentPos;
 
@@ -86,7 +88,7 @@ public class PlayerController : MonoBehaviour
 	private void ApplyRemoteConfig()
 	{
 		_levelModeStartSpeed = new float[6];
-		for (int i = GamePlayManager.StageLevel / 10; i < 5; i++)
+		for (int i = 0; i < 5; i++)
 		{
 			// OFFLINE SHIM: v3.10 read this unguarded.
 			_levelModeStartSpeed[i] = (float)OfflineBackend.GetDouble(string.Format("LevelModeSpeed{0}", i * 10), 25.0);
@@ -107,6 +109,9 @@ public class PlayerController : MonoBehaviour
 		rb.isKinematic = false;
 		rb.useGravity = false;
 		rb.linearVelocity = Vector3.zero;
+		rb.angularVelocity = Vector3.zero;
+		resumeKinematic = false;
+		if (physicsPaused) rb.isKinematic = true;
 		invincibleManager.ForceFinishInvincible();
 		transform.position = new Vector3(0f, 1f, CameraController.Instance.transform.position.z - 6f);
 		CameraController.Instance.CameraMoveStart();
@@ -139,7 +144,7 @@ public class PlayerController : MonoBehaviour
 
 	private void Update()
 	{
-		if (_stop)
+		if (_stop || GamePlayManager.CurrentState == GameState.Prepare)
 		{
 			return;
 		}
@@ -271,10 +276,22 @@ public class PlayerController : MonoBehaviour
 	public void Pause()
 	{
 		_stop = true;
+		if (!rb) return;
+		if (!physicsPaused) resumeKinematic = rb.isKinematic;
+		physicsPaused = true;
+		if (!rb.isKinematic)
+		{
+			rb.linearVelocity = Vector3.zero;
+			rb.angularVelocity = Vector3.zero;
+		}
+		rb.isKinematic = true;
 	}
 
 	public void Resume()
 	{
+		if (GamePlayManager.CurrentState != GameState.PlayingLevelMode && GamePlayManager.CurrentState != GameState.PlayingEndless) return;
+		if (physicsPaused && rb) rb.isKinematic = resumeKinematic;
+		physicsPaused = false;
 		_stop = false;
 	}
 }
