@@ -72,8 +72,11 @@ public class UIManager : MonoBehaviour
 	// Requested by the user for desktop/Web play. Delete this method to restore v3.10 input exactly.
 	private void Update()
 	{
-		// Mouse mode maps the same primary action onto the middle button.
-		if (!Input.GetKeyDown(KeyCode.Space) && !(Settings.MouseMode && Input.GetMouseButtonDown(2)))
+		// Space, middle click in mouse mode, or pressing left + right click at the same time triggers the primary action.
+		bool primaryDown = Input.GetKeyDown(KeyCode.Space)
+			|| (Settings.MouseMode && Input.GetMouseButtonDown(2))
+			|| (Input.GetMouseButton(0) && Input.GetMouseButton(1) && (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1)));
+		if (!primaryDown)
 		{
 			return;
 		}

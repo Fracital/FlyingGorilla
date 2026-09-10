@@ -24,6 +24,8 @@ type HTTPConfig struct {
 	RateCapacity   int
 	TrustedProxy   netip.Prefix
 	Loot           *LootConfig
+	// Nil until the Postgres-backed account system is in the boot path.
+	Auth *AuthService
 }
 
 type API struct {
@@ -154,12 +156,17 @@ func (service *API) serve(writer http.ResponseWriter, request *http.Request) {
 		writeJSON(writer, 200, map[string]string{"status": "ok"})
 		return
 	}
-	if !service.limiter.allow(clientIP(request, service.config.TrustedProxy), time.Now()) {
+	ip := clientIP(request, service.config.TrustedProxy)
+	if !service.limiter.allow(ip, time.Now()) {
 		writer.Header().Set("Retry-After", "60")
 		writeError(writer, fault(429, "rate_limited", "Request rate exceeded; retry later"))
 		return
 	}
 	ctx := request.Context()
+	if service.config.Auth != nil && service.config.Auth.handles(path) {
+		service.config.Auth.serve(writer, request, ip)
+		return
+	}
 	if path == "/v1/config" || path == "/v1/leaderboard/status" {
 		if request.Method != http.MethodGet {
 			methodError(writer, "GET")

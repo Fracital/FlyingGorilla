@@ -1,0 +1,550 @@
+package api
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"fg-api/internal/accounts"
+	"fg-api/internal/auth"
+)
+
+// Revocations is the denylist that makes stateless access tokens revocable.
+type Revocations interface {
+	RevokeSession(ctx context.Context, sessionID string, ttl time.Duration) error
+	SessionRevoked(ctx context.Context, sessionID string) (bool, error)
+}
+
+// AuthService serves the account and session routes.
+type AuthService struct {
+	Accounts    *accounts.Store
+	Tokens      *auth.Tokens
+	Revocations Revocations
+	Argon2      auth.Argon2Params
+}
+
+type tokenPair struct {
+	AccessToken  string `json:"access_token"`
+	RefreshToken string `json:"refresh_token"`
+	ExpiresIn    int    `json:"expires_in"`
+	SessionID    string `json:"session_id"`
+}
+
+func accountView(account accounts.Account) map[string]any {
+	view := map[string]any{
+		"id":           account.ID,
+		"display_name": account.DisplayName,
+		"is_anonymous": account.IsAnonymous,
+		"created_at":   account.CreatedAt.UTC().Format(time.RFC3339),
+	}
+	if account.Username != "" {
+		view["username"] = account.Username
+	}
+	return view
+}
+
+func ipDigest(ip string) []byte {
+	if ip == "" {
+		return nil
+	}
+	sum := sha256.Sum256([]byte("fg-api/ip/v1:" + ip))
+	return sum[:]
+}
+
+// storeFault maps store errors to client-facing problems without leaking which
+// half of a credential pair was wrong.
+func storeFault(err error) error {
+	switch {
+	case errors.Is(err, accounts.ErrNotFound):
+		return fault(404, "account_not_found", "Account not found")
+	case errors.Is(err, accounts.ErrUsernameTaken):
+		return fault(409, "username_taken", "That username is already taken")
+	case errors.Is(err, accounts.ErrAlreadyClaimed):
+		return fault(409, "already_claimed", "This account already has a username and password")
+	case errors.Is(err, accounts.ErrNotClaimed):
+		return fault(409, "not_claimed", "Set a username and password first")
+	case errors.Is(err, accounts.ErrDisabled):
+		return fault(403, "account_disabled", "This account is disabled")
+	case errors.Is(err, accounts.ErrDeviceLinked):
+		return fault(409, "device_linked", "That device is already linked to another account")
+	case errors.Is(err, accounts.ErrSessionNotFound):
+		return fault(401, "invalid_refresh_token", "Refresh token is invalid or expired")
+	case errors.Is(err, accounts.ErrSessionReplayed):
+		return fault(401, "refresh_token_reused", "Refresh token was already used; all sessions in this family were signed out")
+	}
+	return err
+}
+
+func passwordFault(err error) error {
+	switch {
+	case errors.Is(err, auth.ErrPasswordTooShort), errors.Is(err, auth.ErrPasswordTooLong),
+		errors.Is(err, auth.ErrPasswordCommon), errors.Is(err, auth.ErrPasswordControl):
+		return fault(400, "weak_password", err.Error())
+	case errors.Is(err, auth.ErrInvalidUsername), errors.Is(err, auth.ErrReservedUsername):
+		return fault(400, "invalid_username", err.Error())
+	}
+	return err
+}
+
+// issue mints an access token plus a brand-new refresh-token family.
+func (service *AuthService) issue(ctx context.Context, account accounts.Account, request *http.Request, ip string) (tokenPair, error) {
+	refresh, err := auth.NewRefreshToken()
+	if err != nil {
+		return tokenPair{}, err
+	}
+	session, err := service.Accounts.CreateSession(ctx, account.ID, refresh.Digest,
+		service.Tokens.RefreshTTL(), request.UserAgent(), ipDigest(ip))
+	if err != nil {
+		return tokenPair{}, storeFault(err)
+	}
+	access, claims, err := service.Tokens.MintAccess(auth.Principal{
+		AccountID: account.ID, SessionID: session.ID, IsAnonymous: account.IsAnonymous,
+	})
+	if err != nil {
+		return tokenPair{}, err
+	}
+	return tokenPair{
+		AccessToken:  access,
+		RefreshToken: refresh.Plaintext,
+		ExpiresIn:    int(claims.ExpiresAt - claims.IssuedAt),
+		SessionID:    session.ID,
+	}, nil
+}
+
+// revoke best-effort adds sessions to the denylist for as long as an access
+// token could still be live.
+func (service *AuthService) revoke(ctx context.Context, sessionIDs ...string) {
+	if service.Revocations == nil {
+		return
+	}
+	for _, id := range sessionIDs {
+		if id == "" {
+			continue
+		}
+		_ = service.Revocations.RevokeSession(ctx, id, service.Tokens.AccessTTL())
+	}
+}
+
+func (service *AuthService) principal(request *http.Request) (auth.Principal, error) {
+	authorization := request.Header.Get("Authorization")
+	if !strings.HasPrefix(authorization, "Bearer ") {
+		return auth.Principal{}, fault(401, "unauthorized", "Valid bearer token required")
+	}
+	principal, err := service.Tokens.VerifyAccess(request.Context(), strings.TrimPrefix(authorization, "Bearer "), service.Revocations)
+	if err != nil {
+		return auth.Principal{}, fault(401, "unauthorized", "Access token is invalid, expired, or signed out")
+	}
+	return principal, nil
+}
+
+// handles reports whether this service owns the path.
+func (service *AuthService) handles(path string) bool {
+	return path == "/v1/accounts/anonymous" ||
+		path == "/v1/account" ||
+		strings.HasPrefix(path, "/v1/account/") ||
+		strings.HasPrefix(path, "/v1/auth/")
+}
+
+func (service *AuthService) serve(writer http.ResponseWriter, request *http.Request, ip string) {
+	ctx := request.Context()
+	path := request.URL.Path
+
+	switch path {
+	case "/v1/accounts/anonymous":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		var body struct {
+			DeviceKey string `json:"device_key"`
+		}
+		if err := decode(writer, request, &body, "device_key"); err != nil {
+			writeError(writer, err)
+			return
+		}
+		deviceDigest, err := auth.DeviceKeyDigest(body.DeviceKey)
+		if err != nil {
+			writeError(writer, fault(400, "invalid_device_key", "device_key must be 64 hex characters"))
+			return
+		}
+		displayName, err := auth.GenerateDisplayName()
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		account, created, err := service.Accounts.EnsureAnonymous(ctx, deviceDigest, displayName)
+		if err != nil {
+			writeError(writer, storeFault(err))
+			return
+		}
+		if !created {
+			_ = service.Accounts.TouchDevice(ctx, deviceDigest)
+		}
+		tokens, err := service.issue(ctx, account, request, ip)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		writeJSON(writer, 200, map[string]any{"account": accountView(account), "tokens": tokens, "created": created})
+
+	case "/v1/auth/login":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		var body struct {
+			Username string `json:"username"`
+			Password string `json:"password"`
+		}
+		if err := decode(writer, request, &body, "username", "password"); err != nil {
+			writeError(writer, err)
+			return
+		}
+		badCredentials := fault(401, "invalid_credentials", "Username or password is incorrect")
+		username, err := auth.NormalizeUsername(body.Username)
+		if err != nil {
+			auth.DummyVerify(body.Password, service.Argon2)
+			writeError(writer, badCredentials)
+			return
+		}
+		account, err := service.Accounts.ByUsername(ctx, username)
+		if errors.Is(err, accounts.ErrNotFound) {
+			auth.DummyVerify(body.Password, service.Argon2)
+			writeError(writer, badCredentials)
+			return
+		}
+		if err != nil {
+			writeError(writer, storeFault(err))
+			return
+		}
+		if account.Disabled || account.PasswordHash == "" {
+			auth.DummyVerify(body.Password, service.Argon2)
+			writeError(writer, badCredentials)
+			return
+		}
+		rehash, err := auth.VerifyPassword(body.Password, account.PasswordHash, service.Argon2)
+		if err != nil {
+			writeError(writer, badCredentials)
+			return
+		}
+		if rehash {
+			if upgraded, hashErr := auth.HashPassword(body.Password, service.Argon2); hashErr == nil {
+				_ = service.Accounts.SetPassword(ctx, account.ID, upgraded)
+			}
+		}
+		tokens, err := service.issue(ctx, account, request, ip)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		writeJSON(writer, 200, map[string]any{"account": accountView(account), "tokens": tokens})
+
+	case "/v1/auth/refresh":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		var body struct {
+			RefreshToken string `json:"refresh_token"`
+		}
+		if err := decode(writer, request, &body, "refresh_token"); err != nil {
+			writeError(writer, err)
+			return
+		}
+		next, err := auth.NewRefreshToken()
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		session, retired, err := service.Accounts.RotateSession(ctx,
+			auth.RefreshTokenDigest(body.RefreshToken), next.Digest,
+			service.Tokens.RefreshTTL(), request.UserAgent(), ipDigest(ip))
+		if err != nil {
+			service.revoke(ctx, retired...)
+			writeError(writer, storeFault(err))
+			return
+		}
+		service.revoke(ctx, retired...)
+		account, err := service.Accounts.ByID(ctx, session.AccountID)
+		if err != nil {
+			writeError(writer, storeFault(err))
+			return
+		}
+		access, claims, err := service.Tokens.MintAccess(auth.Principal{
+			AccountID: account.ID, SessionID: session.ID, IsAnonymous: account.IsAnonymous,
+		})
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		writeJSON(writer, 200, map[string]any{
+			"account": accountView(account),
+			"tokens": tokenPair{
+				AccessToken:  access,
+				RefreshToken: next.Plaintext,
+				ExpiresIn:    int(claims.ExpiresAt - claims.IssuedAt),
+				SessionID:    session.ID,
+			},
+		})
+
+	case "/v1/auth/logout":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		if err := service.Accounts.RevokeSession(ctx, principal.AccountID, principal.SessionID); err != nil &&
+			!errors.Is(err, accounts.ErrSessionNotFound) {
+			writeError(writer, storeFault(err))
+			return
+		}
+		service.revoke(ctx, principal.SessionID)
+		writeJSON(writer, 200, map[string]any{"signed_out": 1})
+
+	case "/v1/auth/logout-all":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		ids, err := service.Accounts.RevokeAllSessions(ctx, principal.AccountID)
+		if err != nil {
+			writeError(writer, storeFault(err))
+			return
+		}
+		service.revoke(ctx, ids...)
+		writeJSON(writer, 200, map[string]any{"signed_out": len(ids)})
+
+	case "/v1/account":
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		switch request.Method {
+		case http.MethodGet:
+			account, err := service.Accounts.ByID(ctx, principal.AccountID)
+			if err != nil {
+				writeError(writer, storeFault(err))
+				return
+			}
+			writeJSON(writer, 200, map[string]any{"account": accountView(account)})
+		case http.MethodPatch:
+			var body struct {
+				DisplayName string `json:"display_name"`
+			}
+			if err := decode(writer, request, &body, "display_name"); err != nil {
+				writeError(writer, err)
+				return
+			}
+			displayName := strings.TrimSpace(body.DisplayName)
+			if displayName == "" || len([]rune(displayName)) > 32 {
+				writeError(writer, fault(400, "invalid_display_name", "Display name must be 1 to 32 characters"))
+				return
+			}
+			account, err := service.Accounts.SetDisplayName(ctx, principal.AccountID, displayName)
+			if err != nil {
+				writeError(writer, storeFault(err))
+				return
+			}
+			writeJSON(writer, 200, map[string]any{"account": accountView(account)})
+		case http.MethodDelete:
+			ids, err := service.Accounts.RevokeAllSessions(ctx, principal.AccountID)
+			if err != nil {
+				writeError(writer, storeFault(err))
+				return
+			}
+			if err := service.Accounts.Delete(ctx, principal.AccountID); err != nil {
+				writeError(writer, storeFault(err))
+				return
+			}
+			service.revoke(ctx, ids...)
+			writeJSON(writer, 200, map[string]any{"deleted": true})
+		default:
+			methodError(writer, "GET, PATCH, DELETE")
+		}
+
+	case "/v1/account/claim":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		var body struct {
+			Username string `json:"username"`
+			Password string `json:"password"`
+		}
+		if err := decode(writer, request, &body, "username", "password"); err != nil {
+			writeError(writer, err)
+			return
+		}
+		username, err := auth.NormalizeUsername(body.Username)
+		if err != nil {
+			writeError(writer, passwordFault(err))
+			return
+		}
+		hash, err := auth.HashPassword(body.Password, service.Argon2)
+		if err != nil {
+			writeError(writer, passwordFault(err))
+			return
+		}
+		account, err := service.Accounts.Claim(ctx, principal.AccountID, username, hash)
+		if err != nil {
+			writeError(writer, storeFault(err))
+			return
+		}
+		// The claim changes the anonymous flag, so reissue rather than leave a stale token.
+		tokens, err := service.issue(ctx, account, request, ip)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		writeJSON(writer, 200, map[string]any{"account": accountView(account), "tokens": tokens})
+
+	case "/v1/account/password":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		var body struct {
+			CurrentPassword string `json:"current_password"`
+			NewPassword     string `json:"new_password"`
+		}
+		if err := decode(writer, request, &body, "current_password", "new_password"); err != nil {
+			writeError(writer, err)
+			return
+		}
+		account, err := service.Accounts.ByID(ctx, principal.AccountID)
+		if err != nil {
+			writeError(writer, storeFault(err))
+			return
+		}
+		if account.IsAnonymous || account.PasswordHash == "" {
+			writeError(writer, storeFault(accounts.ErrNotClaimed))
+			return
+		}
+		if _, err := auth.VerifyPassword(body.CurrentPassword, account.PasswordHash, service.Argon2); err != nil {
+			writeError(writer, fault(401, "invalid_credentials", "Current password is incorrect"))
+			return
+		}
+		hash, err := auth.HashPassword(body.NewPassword, service.Argon2)
+		if err != nil {
+			writeError(writer, passwordFault(err))
+			return
+		}
+		if err := service.Accounts.SetPassword(ctx, account.ID, hash); err != nil {
+			writeError(writer, storeFault(err))
+			return
+		}
+		// A password change signs out every other device, then re-arms this one.
+		ids, err := service.Accounts.RevokeAllSessions(ctx, account.ID)
+		if err != nil {
+			writeError(writer, storeFault(err))
+			return
+		}
+		service.revoke(ctx, ids...)
+		tokens, err := service.issue(ctx, account, request, ip)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		writeJSON(writer, 200, map[string]any{"tokens": tokens, "signed_out": len(ids)})
+
+	case "/v1/account/link-device":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		var body struct {
+			DeviceKey string `json:"device_key"`
+		}
+		if err := decode(writer, request, &body, "device_key"); err != nil {
+			writeError(writer, err)
+			return
+		}
+		deviceDigest, err := auth.DeviceKeyDigest(body.DeviceKey)
+		if err != nil {
+			writeError(writer, fault(400, "invalid_device_key", "device_key must be 64 hex characters"))
+			return
+		}
+		if err := service.Accounts.LinkDevice(ctx, principal.AccountID, deviceDigest); err != nil {
+			writeError(writer, storeFault(err))
+			return
+		}
+		writeJSON(writer, 200, map[string]any{"linked": true})
+
+	case "/v1/account/sessions":
+		if request.Method != http.MethodGet {
+			methodError(writer, "GET")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		sessions, err := service.Accounts.ListSessions(ctx, principal.AccountID)
+		if err != nil {
+			writeError(writer, storeFault(err))
+			return
+		}
+		views := make([]map[string]any, 0, len(sessions))
+		for _, session := range sessions {
+			views = append(views, map[string]any{
+				"id":         session.ID,
+				"issued_at":  session.IssuedAt.UTC().Format(time.RFC3339),
+				"expires_at": session.ExpiresAt.UTC().Format(time.RFC3339),
+				"user_agent": session.UserAgent,
+				"current":    session.ID == principal.SessionID,
+			})
+		}
+		writeJSON(writer, 200, map[string]any{"sessions": views})
+
+	default:
+		sessionID, found := strings.CutPrefix(path, "/v1/account/sessions/")
+		if !found || sessionID == "" || strings.Contains(sessionID, "/") {
+			writeError(writer, fault(404, "not_found", "Route not found"))
+			return
+		}
+		if request.Method != http.MethodDelete {
+			methodError(writer, "DELETE")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		if err := service.Accounts.RevokeSession(ctx, principal.AccountID, sessionID); err != nil {
+			writeError(writer, storeFault(err))
+			return
+		}
+		service.revoke(ctx, sessionID)
+		writeJSON(writer, 200, map[string]any{"signed_out": 1})
+	}
+}
