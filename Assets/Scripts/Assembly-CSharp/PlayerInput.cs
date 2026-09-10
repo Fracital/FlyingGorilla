@@ -14,7 +14,13 @@ public class PlayerInput : MonoBehaviour
 	{
 		if (Settings.MouseMode)
 		{
-			InputX = MouseMove();
+			float mouseX = MouseMove();
+			if (mouseX != 0f)
+			{
+				InputX = mouseX;
+				return;
+			}
+			InputX = ReadKeyboardOrGamepad();
 			return;
 		}
 		if (Settings.TapToMove)
@@ -27,8 +33,21 @@ public class PlayerInput : MonoBehaviour
 		}
 		if (!Input.GetButton("Fire1"))
 		{
-			InputX = playerInput.currentActionMap["Move"].ReadValue<Vector2>().x;
+			InputX = ReadKeyboardOrGamepad();
 		}
+	}
+
+	private float ReadKeyboardOrGamepad()
+	{
+		if (playerInput != null && playerInput.currentActionMap != null)
+		{
+			InputAction moveAction = playerInput.currentActionMap["Move"];
+			if (moveAction != null)
+			{
+				return moveAction.ReadValue<Vector2>().x;
+			}
+		}
+		return 0f;
 	}
 
 	// MOUSE MODE (no v3.10 counterpart): InputX is an absolute lane position, so holding a
