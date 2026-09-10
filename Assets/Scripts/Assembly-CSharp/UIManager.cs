@@ -72,7 +72,8 @@ public class UIManager : MonoBehaviour
 	// Requested by the user for desktop/Web play. Delete this method to restore v3.10 input exactly.
 	private void Update()
 	{
-		if (!Input.GetKeyDown(KeyCode.Space))
+		// Mouse mode maps the same primary action onto the middle button.
+		if (!Input.GetKeyDown(KeyCode.Space) && !(Settings.MouseMode && Input.GetMouseButtonDown(2)))
 		{
 			return;
 		}

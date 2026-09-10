@@ -12,6 +12,10 @@ public class SettingView : UIView
 
 	public Switch tapToMoveSwitch;
 
+	// MOUSE MODE (no v3.10 counterpart): optional inspector hookup. Built at runtime
+	// from the tap-to-move row when left unassigned.
+	public Switch mouseModeSwitch;
+
 	// FPS SELECTOR (no v3.10 counterpart): optional inspector hookups for the
 	// target-framerate field. Both are built at runtime when left unassigned.
 	public InputField frameRateInput;
@@ -25,6 +29,8 @@ public class SettingView : UIView
 	public TMP_InputField levelInputTmp;
 
 	private bool _frameRateFieldReady;
+
+	private bool _mouseModeReady;
 
 	private bool _levelFieldReady;
 
@@ -55,6 +61,11 @@ public class SettingView : UIView
 	private void OnEnable()
 	{
 		tapToMoveSwitch.SetSwitch(Settings.TapToMove);
+		EnsureMouseModeSwitch();
+		if (mouseModeSwitch != null)
+		{
+			mouseModeSwitch.SetSwitch(Settings.MouseMode);
+		}
 		graphicSwitch.SetSwitch(Settings.graphicValue == 1);
 		vibrationSwitch.SetSwitch(Settings.Vibration);
 		EnsureFrameRateField();
@@ -70,6 +81,96 @@ public class SettingView : UIView
 	{
 		Settings.TapToMove = isOn;
 		Settings.FinishSetting();
+	}
+
+	// ---- MOUSE MODE: control-scheme row ----------------------------------------
+
+	private void SetMouseMode(bool isOn)
+	{
+		Settings.MouseMode = isOn;
+		Settings.FinishSetting();
+	}
+
+	private void EnsureMouseModeSwitch()
+	{
+		if (_mouseModeReady)
+		{
+			return;
+		}
+		_mouseModeReady = true;
+		if (mouseModeSwitch == null)
+		{
+			mouseModeSwitch = BuildMouseModeRow();
+		}
+		else
+		{
+			mouseModeSwitch.onValueChanged.AddListener(SetMouseMode);
+		}
+	}
+
+	private void ToggleMouseMode()
+	{
+		SetMouseMode(!Settings.MouseMode);
+		if (mouseModeSwitch != null)
+		{
+			mouseModeSwitch.SetSwitch(Settings.MouseMode);
+		}
+	}
+
+	// Clones the whole tap-to-move ROW so the new switch inherits the row background and
+	// layout, then parks it directly beneath the row it came from.
+	private Switch BuildMouseModeRow()
+	{
+		if (tapToMoveSwitch == null)
+		{
+			Debug.LogError("[SettingView] No tap-to-move switch to clone; mouse mode row not created.");
+			return null;
+		}
+		Transform row = tapToMoveSwitch.transform.parent;
+		if (row == null || row.parent == null)
+		{
+			Debug.LogError("[SettingView] Tap-to-move switch has no row parent; mouse mode row not created.");
+			return null;
+		}
+		GameObject clone = Object.Instantiate(row.gameObject, row.parent);
+		clone.name = "MouseModeRow";
+		clone.transform.SetSiblingIndex(row.GetSiblingIndex() + 1);
+		StripLocalization(clone);
+		Switch cloned = clone.GetComponentInChildren<Switch>(true);
+		if (cloned == null)
+		{
+			Debug.LogError("[SettingView] Cloned row has no Switch; mouse mode row not created.");
+			return null;
+		}
+		Button button = cloned.GetComponent<Button>();
+		// Switch re-hooks its own click handler in OnEnable, so the clone answered every click
+		// twice and flipped straight back. Disabling runs OnDisable, which unhooks it for good;
+		// the visual state is driven by calling SetSwitch directly from here on.
+		cloned.enabled = false;
+		SilenceAllPersistentListeners(cloned);
+		cloned.onValueChanged.RemoveAllListeners();
+		if (button != null)
+		{
+			SilenceAllPersistentListeners(button);
+			button.onClick.RemoveAllListeners();
+			button.onClick.AddListener(ToggleMouseMode);
+		}
+		SetRowLabel(clone, cloned.transform, "Mouse Mode");
+		return cloned;
+	}
+
+	// The shipped captions are driven by Unity Localization, which re-pushes the source
+	// string onto the clone and overwrites the new label.
+	private static void StripLocalization(GameObject root)
+	{
+		MonoBehaviour[] behaviours = root.GetComponentsInChildren<MonoBehaviour>(true);
+		for (int i = 0; i < behaviours.Length; i++)
+		{
+			if (behaviours[i] != null && behaviours[i].GetType().Name.Contains("Localize"))
+			{
+				Object.DestroyImmediate(behaviours[i]);
+			}
+		}
 	}
 
 	public void SetGraphic(bool isOn)

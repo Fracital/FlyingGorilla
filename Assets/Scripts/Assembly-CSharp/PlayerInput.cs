@@ -12,6 +12,11 @@ public class PlayerInput : MonoBehaviour
 
 	private void Update()
 	{
+		if (Settings.MouseMode)
+		{
+			InputX = MouseMove();
+			return;
+		}
 		if (Settings.TapToMove)
 		{
 			InputX = TapToMove();
@@ -24,6 +29,19 @@ public class PlayerInput : MonoBehaviour
 		{
 			InputX = playerInput.currentActionMap["Move"].ReadValue<Vector2>().x;
 		}
+	}
+
+	// MOUSE MODE (no v3.10 counterpart): InputX is an absolute lane position, so holding a
+	// button pins the gorilla to that side and releasing returns it to centre.
+	private float MouseMove()
+	{
+		bool left = Input.GetMouseButton(0);
+		bool right = Input.GetMouseButton(1);
+		if (left == right)
+		{
+			return 0f;
+		}
+		return left ? -1f : 1f;
 	}
 
 	private float TapToMove()

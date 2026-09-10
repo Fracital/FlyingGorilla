@@ -5,6 +5,10 @@ public static class Settings
 {
 	public static bool TapToMove;
 
+	// MOUSE MODE (no v3.10 counterpart): desktop/Web control scheme -- left click steers
+	// left, right click steers right, middle click starts. Takes precedence over TapToMove.
+	public static bool MouseMode;
+
 	public static int graphicValue;
 
 	public static float controlSensitivity;
@@ -32,6 +36,7 @@ public static class Settings
 	{
 		FrameRate = Mathf.Clamp(PlayerPrefs.GetInt("FrameRate", DefaultFrameRate), MinFrameRate, MaxFrameRate);
 		TapToMove = PlayerPrefs.GetInt("TapToMove", 1) == 1;
+		MouseMode = PlayerPrefs.GetInt("MouseMode", 0) == 1;
 		graphicValue = PlayerPrefs.GetInt("GraphicValue", 1);
 		controlSensitivity = PlayerPrefs.GetFloat("ControlSensitivity", 0.5f);
 		Vibration = PlayerPrefs.GetInt("Vibration", 1) == 1;
@@ -73,6 +78,7 @@ public static class Settings
 	private static void Save()
 	{
 		PlayerPrefs.SetInt("TapToMove", TapToMove ? 1 : 0);
+		PlayerPrefs.SetInt("MouseMode", MouseMode ? 1 : 0);
 		PlayerPrefs.SetInt("GraphicValue", graphicValue);
 		PlayerPrefs.SetFloat("ControlSensitivity", controlSensitivity);
 		PlayerPrefs.SetInt("Vibration", Vibration ? 1 : 0);
