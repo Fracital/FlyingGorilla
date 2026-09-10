@@ -155,7 +155,7 @@ public class SettingView : UIView
 			button.onClick.RemoveAllListeners();
 			button.onClick.AddListener(ToggleMouseMode);
 		}
-		SetRowLabel(clone, cloned.transform, "One Handed Mouse Mode");
+		SetRowLabel(clone, cloned.transform, "One Handed Mouse");
 		return cloned;
 	}
 
