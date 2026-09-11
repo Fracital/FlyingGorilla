@@ -10,7 +10,8 @@ public class RankingText : MonoBehaviour
 	{
 		PlayFabLeaderboard.GetEndlessPlayerRanking(delegate(PlayerLeaderboardEntry x)
 		{
-			text.text = string.Format("#{0}", x.Position + 1);
+			if (!this || text == null) return;
+			text.text = x == null ? "—" : string.Format("#{0}", x.Position + 1);
 		});
 	}
 }

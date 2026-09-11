@@ -41,6 +41,14 @@ public class PlayerController : MonoBehaviour
 
 	private float _ksk;
 
+	// Simulation runs on its own fixed clock; rendering extrapolates from it.
+	private float _simZ;
+	private float _accumulator;
+	private bool _simStarted;
+
+	// Cap catch-up work so a long frame hitch cannot stall the main thread.
+	private const int MaxCatchUpSteps = 8;
+
 	private RigidbodyConstraints _startRbConstraints;
 
 	private float _startPosition;
@@ -116,6 +124,9 @@ public class PlayerController : MonoBehaviour
 		transform.position = new Vector3(0f, 1f, CameraController.Instance.transform.position.z - 6f);
 		CameraController.Instance.CameraMoveStart();
 		_startPosition = transform.position.z;
+		_simZ = transform.position.z;
+		_accumulator = 0f;
+		_simStarted = false;
 	}
 
 	public void SetPlayerInitialSpeed(int stageLevel)
@@ -148,28 +159,71 @@ public class PlayerController : MonoBehaviour
 		{
 			return;
 		}
-		if (GamePlayManager.CurrentState == GameState.PlayingLevelMode || GamePlayManager.CurrentState == GameState.PlayingEndless)
+		bool playing = GamePlayManager.CurrentState == GameState.PlayingLevelMode || GamePlayManager.CurrentState == GameState.PlayingEndless;
+		if (playing)
 		{
-			_targetPos = PlayerInput.InputX * 2f;
-			MoveLeftRight();
-			Speed = CalcPlayerSpeed();
+			if (!_simStarted)
+			{
+				_simZ = rb.position.z;
+				_accumulator = 0f;
+				_simStarted = true;
+			}
+			float step = 1f / (float)GorillaEye.TickRate;
+			_accumulator += Time.deltaTime;
+			int steps = 0;
+			while (_accumulator >= step && steps < MaxCatchUpSteps)
+			{
+				SimulationStep(step, PlayerInput.InputX);
+				_accumulator -= step;
+				steps++;
+			}
+			if (steps >= MaxCatchUpSteps)
+			{
+				_accumulator = 0f;
+			}
 			AudioManager.SetPitch((Speed - 20f) * 0.033333f + 0.5f);
 			ParticleSystem.EmissionModule emission = _speedParticle.emission;
 			emission.rateOverTime = Mathf.Clamp((Speed - 35f) * 2f, 0f, 30f);
-			AddScore();
+		}
+		else if (GamePlayManager.CurrentState == GameState.LevelClear)
+		{
+			// Cosmetic coast past the goal: the validated trace is already flushed, so
+			// this must not record ticks or earn score.
+			_simZ += ChunkController.Instance.startObstacleInterval * (Speed * Time.deltaTime) / 14f;
+			_accumulator = 0f;
+		}
+		else
+		{
+			_simZ = rb.position.z;
+			_accumulator = 0f;
 		}
 		float wave = Mathf.Cos(Time.time * Mathf.PI * 3f);
 		Quaternion rotation = Quaternion.Euler(0f, 0f, _currentPos * 75f * 0.5f) * Quaternion.AngleAxis(wave * 0.4f, transform.right);
-		float z = rb.position.z + ChunkController.Instance.startObstacleInterval * (Speed * Time.deltaTime) / 14f;
+		float z = _simZ + ChunkController.Instance.startObstacleInterval * (Speed * _accumulator) / 14f;
 		transform.SetPositionAndRotation(new Vector3(_currentPos, 1f, z), rotation);
 	}
 
-	private void MoveLeftRight()
+	// One authoritative tick. Server replay in internal/sim/sim.go mirrors this exactly.
+	public void SimulationStep(float dt, float inputX)
+	{
+		_targetPos = inputX * 2f;
+		MoveLeftRight(dt);
+		Speed = CalcPlayerSpeed();
+		Score.Earn(dt * Speed * 0.1f);
+		_simZ += ChunkController.Instance.startObstacleInterval * (Speed * dt) / 14f;
+		GorillaEye.Record(inputX);
+	}
+
+	public float SimZ => _simZ;
+
+	public float SimX => _currentPos;
+
+	private void MoveLeftRight(float dt)
 	{
 		float rate = Mathf.Clamp(ChunkController.Instance.startObstacleInterval * Speed / 14f, 25f, 50f);
 		if (_currentPos > _targetPos)
 		{
-			_currentPos += rate * Time.deltaTime * -0.7f;
+			_currentPos += rate * dt * -0.7f;
 			if (_currentPos < _targetPos)
 			{
 				_currentPos = _targetPos;
@@ -177,7 +231,7 @@ public class PlayerController : MonoBehaviour
 		}
 		else if (_currentPos < _targetPos)
 		{
-			_currentPos += rate * Time.deltaTime * 0.7f;
+			_currentPos += rate * dt * 0.7f;
 			if (_currentPos > _targetPos)
 			{
 				_currentPos = _targetPos;
@@ -191,12 +245,7 @@ public class PlayerController : MonoBehaviour
 		{
 			return Mathf.Clamp(startSpeed, 0f, 50f);
 		}
-		return Mathf.Clamp(_ksk + Mathf.Sqrt(transform.position.z * speedCoeficient + startSpeed * startSpeed), 0f, maxSpeed);
-	}
-
-	private void AddScore()
-	{
-		Score.Earn(Time.deltaTime * Speed * 0.1f);
+		return Mathf.Clamp(_ksk + Mathf.Sqrt(_simZ * speedCoeficient + startSpeed * startSpeed), 0f, maxSpeed);
 	}
 
 	public void Accelerate(float a)

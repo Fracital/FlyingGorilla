@@ -125,6 +125,44 @@ public class UIManager : MonoBehaviour
 		if (GamePlayManager.Instance) GamePlayManager.Instance.SuspendForSceneTransition();
 		// A level load supersedes a pending casino entry; left set, it reopens the casino on the next Title load.
 		TitleManager.IsShowLottery = false;
+		// Banana Rush must override the stage before the run is requested; it is not server-validated.
+		if (BananaRushValue.Percent >= 100f)
+		{
+			GamePlayManager.SetStageLevel(-1);
+		}
+		AcquireRunThenLoad();
+	}
+
+	// Every level-mode entry point funnels through here, so the seed is in hand
+	// before LoadGamePlayScene builds the level geometry from it.
+	private void AcquireRunThenLoad()
+	{
+		int level = GamePlayManager.StageLevel;
+		if (level < 1)
+		{
+			GorillaEye.Abandon();
+			BeginLoadingLevel();
+			return;
+		}
+		RankedApi.Instance.StartRun(level, delegate(RankedApi.RunChallenge challenge, string failure)
+		{
+			if (failure != null || challenge == null)
+			{
+				// No validated run means no run at all; GorillaEye is not optional.
+				GorillaEye.Abandon();
+				PopupUI.ShowToast(string.IsNullOrEmpty(failure)
+					? "Couldn't start the level. Please try again."
+					: failure);
+				isLoadingLevel = false;
+				return;
+			}
+			GorillaEye.Begin(challenge.run_id, challenge.SeedValue, challenge.tick_rate, challenge.segment_ticks);
+			BeginLoadingLevel();
+		});
+	}
+
+	private void BeginLoadingLevel()
+	{
 		if (!isAdShowedInThisScene)
 		{
 			isAdShowedInThisScene = true;
@@ -138,10 +176,6 @@ public class UIManager : MonoBehaviour
 	{
 		howToPlayView.Show();
 		tabView.Hide();
-		if (BananaRushValue.Percent >= 100f)
-		{
-			GamePlayManager.SetStageLevel(-1);
-		}
 		yield return GameController.Instance.StartCoroutine("LoadGameScene");
 		yield return new WaitForSeconds(0.1f);
 		startButton.gameObject.SetActive(true);

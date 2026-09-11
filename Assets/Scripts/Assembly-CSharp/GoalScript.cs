@@ -13,7 +13,8 @@ public class GoalScript : StageObject
 
 	private void Start()
 	{
-		if (Random.Range(0f, 100f) < randomRewardPercent)
+		float roll = GorillaEye.Active ? GorillaEye.RewardRandom.NextFloat() * 100f : Random.Range(0f, 100f);
+		if (roll < randomRewardPercent)
 		{
 			Instantiate(randomReward, transform).transform.localPosition = new Vector3(0f, 1f, -5f);
 		}

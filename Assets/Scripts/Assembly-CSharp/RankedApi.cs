@@ -6,7 +6,7 @@ using System.Text;
 using UnityEngine;
 using UnityEngine.Networking;
 
-public sealed class RankedApi : MonoBehaviour
+public sealed partial class RankedApi : MonoBehaviour
 {
 	[Serializable] public sealed class Player { public string id; public string display_name; public int cleared_level; public int player_rank; public int endless_best; public int slot_machine_level; public int chest_progress; }
 	[Serializable] public sealed class Entry { public string player_id; public string display_name; public int score; public int position; }
@@ -34,6 +34,15 @@ public sealed class RankedApi : MonoBehaviour
 		public int pending_slot_level;
 		public ConsumeRequest pending_consume;
 		public OpenRequest pending_open;
+		// Account system. registration_key doubles as the device key.
+		public string access_token;
+		public string refresh_token;
+		public string account_id;
+		public string username;
+		public bool is_anonymous = true;
+		// Last level the server acknowledged; the menu shows this, never a local guess.
+		public int server_cleared_level = -1;
+		public List<PendingSegment> pending_segments = new List<PendingSegment>();
 	}
 
 	private static RankedApi instance;
@@ -43,6 +52,7 @@ public sealed class RankedApi : MonoBehaviour
 	private SavedState saved;
 	private string storageKey;
 	private string endpoint;
+	private string endpointV2;
 	private string error;
 	private long status;
 	private Response response;
@@ -66,7 +76,7 @@ public sealed class RankedApi : MonoBehaviour
 	private void Initialize()
 	{
 #if UNITY_EDITOR
-		endpoint = UnityEditor.EditorPrefs.GetString("FlyingGorilla.RankedApiUrl", "http://127.0.0.1:8787/v1").TrimEnd('/');
+		endpoint = UnityEditor.EditorPrefs.GetString("FlyingGorilla.RankedApiUrl", "https://pages.eli.gift/fg/api/v1").TrimEnd('/');
 #elif UNITY_WEBGL
 		Uri origin;
 		endpoint = Uri.TryCreate(Application.absoluteURL, UriKind.Absolute, out origin)
@@ -75,10 +85,13 @@ public sealed class RankedApi : MonoBehaviour
 #else
 		endpoint = "https://pages.eli.gift/fg/api/v1";
 #endif
+		// Legacy bbolt routes stay on /v1; the account and run system lives on /v2.
+		endpointV2 = endpoint.EndsWith("/v1") ? endpoint.Substring(0, endpoint.Length - 3) + "/v2" : endpoint + "/v2";
 		storageKey = "RankedApi.v1." + Convert.ToBase64String(Encoding.UTF8.GetBytes(endpoint));
 		try { saved = JsonUtility.FromJson<SavedState>(PlayerPrefs.GetString(storageKey, "{}")); }
 		catch (Exception) { saved = null; }
 		if (saved == null) saved = new SavedState();
+		if (saved.pending_segments == null) saved.pending_segments = new List<PendingSegment>();
 		if (saved.pending_consume != null && string.IsNullOrEmpty(saved.pending_consume.idempotency_key)) saved.pending_consume = null;
 		if (saved.pending_open != null && string.IsNullOrEmpty(saved.pending_open.idempotency_key)) saved.pending_open = null;
 		if (string.IsNullOrEmpty(saved.pending_endless_key)) saved.pending_endless_score = 0;
@@ -117,7 +130,7 @@ public sealed class RankedApi : MonoBehaviour
 				try { moved = current.MoveNext(); }
 				catch (Exception exception)
 				{
-					Debug.LogWarning("Ranked client operation failed: " + exception.GetType().Name);
+					Debug.LogWarning("Ranked client operation failed: " + exception);
 					error = "Ranked client unavailable";
 					while (stack.Count > 0)
 					{
@@ -125,7 +138,7 @@ public sealed class RankedApi : MonoBehaviour
 						catch (Exception) { }
 					}
 					try { job.failed?.Invoke(error); }
-					catch (Exception) { Debug.LogWarning("Ranked failure callback unavailable"); }
+					catch (Exception callbackException) { Debug.LogWarning("Ranked failure callback unavailable: " + callbackException); }
 					break;
 				}
 				if (!moved) { (current as IDisposable)?.Dispose(); stack.Pop(); continue; }
@@ -286,34 +299,8 @@ public sealed class RankedApi : MonoBehaviour
 
 	private IEnumerator Recover()
 	{
-		if (saved.pending_level > 0)
-		{
-			int level = saved.pending_level;
-			yield return Request("POST", "/stats/level", new LevelRequest { level = level });
-			if (error != null)
-			{
-				if (DefinitiveRejection()) { saved.pending_level = 0; Save(); }
-				yield break;
-			}
-			if (response.player == null || response.player.cleared_level < level) { error = "Invalid level stat acknowledgment"; yield break; }
-			NoteEarnedChest();
-			if (saved.pending_level == level) saved.pending_level = 0;
-			Save();
-		}
-		if (!string.IsNullOrEmpty(saved.pending_endless_key))
-		{
-			int score = saved.pending_endless_score;
-			yield return Request("POST", "/stats/endless", new EndlessRequest { score = score, idempotency_key = saved.pending_endless_key });
-			if (error != null)
-			{
-				if (DefinitiveRejection()) { saved.pending_endless_key = null; saved.pending_endless_score = 0; Save(); }
-				yield break;
-			}
-			if (response.player == null || response.player.endless_best < score) { error = "Invalid endless stat acknowledgment"; yield break; }
-			NoteEarnedChest();
-			if (saved.pending_endless_score == score) { saved.pending_endless_key = null; saved.pending_endless_score = 0; }
-			Save();
-		}
+		// Level, endless, and slot stats all go through the account chain; the
+		// legacy /stats/* routes write to a store nothing reads any more.
 		yield return RefreshPlayer();
 		if (error != null) yield break;
 		if (saved.pending_inventory_refresh)
@@ -347,7 +334,18 @@ public sealed class RankedApi : MonoBehaviour
 		yield return Authenticate();
 		if (error == null) yield return Recover();
 		if (error == null) yield return SyncName();
-		if (error == null) yield return SyncSlot();
+		// The menu level comes from the account system, so resolve it even when the
+		// legacy ranked chain failed.
+		string legacyError = error;
+		error = null;
+		yield return EnsureAccountJob();
+		if (error == null) yield return SubmitPendingLevel();
+		if (error == null) yield return SubmitPendingEndless();
+		if (error == null) yield return SubmitPendingSlot();
+		if (error == null) yield return RefreshProgress();
+		// The legacy bbolt chain is no longer required to sign in; surfacing its
+		// failure here reported a working session as a failed login.
+		if (legacyError != null) Debug.LogWarning("Legacy ranked chain unavailable: " + legacyError);
 		callback?.Invoke(error);
 	}
 

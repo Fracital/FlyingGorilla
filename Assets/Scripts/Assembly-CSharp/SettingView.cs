@@ -75,6 +75,8 @@ public class SettingView : UIView
 		// Built last so the level row is parked below the Max FPS row.
 		RefreshLevelEditorVisibility();
 		RestoreSavedName();
+		EnsureAccountRows();
+		RefreshAccountRows();
 	}
 
 	private void SetTapToMove(bool isOn)
@@ -599,5 +601,113 @@ public class SettingView : UIView
 		{
 			_nameTmp.SetTextWithoutNotify(Settings.PlayerName);
 		}
+	}
+
+	// ---- ACCOUNT: sign-in and password rows -------------------------------------
+
+	private bool _accountRowsReady;
+
+	private GameObject _accountRow;
+
+	private void EnsureAccountRows()
+	{
+		if (_accountRowsReady)
+		{
+			return;
+		}
+		_accountRowsReady = true;
+		_accountRow = BuildActionRow("AccountRow", "Account", OnAccountRowPressed);
+		AccountModalView.Build((Component)_nameLegacy ?? _nameTmp);
+		RankedApi.AccountChanged += RefreshAccountRows;
+	}
+
+	private void OnDisable()
+	{
+		RankedApi.AccountChanged -= RefreshAccountRows;
+	}
+
+	// Clones a name row and turns its input into a read-only button face.
+	private GameObject BuildActionRow(string rowName, string label, UnityEngine.Events.UnityAction onPressed)
+	{
+		Component template = (Component)_nameLegacy ?? _nameTmp;
+		if (template == null)
+		{
+			return null;
+		}
+		GameObject clone = CloneRow(template, rowName);
+		if (clone == null)
+		{
+			return null;
+		}
+		StripLocalization(clone);
+
+		InputField legacy = clone.GetComponentInChildren<InputField>(true);
+		TMP_InputField tmp = clone.GetComponentInChildren<TMP_InputField>(true);
+		Transform inputRoot = legacy != null ? legacy.transform : (tmp != null ? tmp.transform : null);
+		if (legacy != null)
+		{
+			SilenceAllPersistentListeners(legacy);
+			legacy.onEndEdit.RemoveAllListeners();
+			legacy.onValueChanged.RemoveAllListeners();
+			legacy.readOnly = true;
+			legacy.interactable = false;
+		}
+		if (tmp != null)
+		{
+			SilenceAllPersistentListeners(tmp);
+			tmp.onEndEdit.RemoveAllListeners();
+			tmp.onValueChanged.RemoveAllListeners();
+			tmp.readOnly = true;
+			tmp.interactable = false;
+		}
+
+		Button button = clone.GetComponent<Button>() ?? clone.AddComponent<Button>();
+		SilenceAllPersistentListeners(button);
+		button.onClick.RemoveAllListeners();
+		button.onClick.AddListener(onPressed);
+		SetRowLabel(clone, inputRoot, label);
+		return clone;
+	}
+
+	private static void SetRowValue(GameObject row, string value)
+	{
+		if (row == null)
+		{
+			return;
+		}
+		InputField legacy = row.GetComponentInChildren<InputField>(true);
+		if (legacy != null)
+		{
+			legacy.SetTextWithoutNotify(value);
+			return;
+		}
+		TMP_InputField tmp = row.GetComponentInChildren<TMP_InputField>(true);
+		if (tmp != null)
+		{
+			tmp.SetTextWithoutNotify(value);
+		}
+	}
+
+	private void RefreshAccountRows()
+	{
+		if (_accountRow == null)
+		{
+			return;
+		}
+		RankedApi api = RankedApi.Instance;
+		bool secured = api.IsSecured;
+		SetRowValue(_accountRow, secured ? "@" + api.Username : "Not secured");
+		SetRowLabel(_accountRow, null, secured ? "Account" : "Secure account");
+	}
+
+	private void OnAccountRowPressed()
+	{
+		AccountModalView modal = AccountModalView.Build((Component)_nameLegacy ?? _nameTmp);
+		if (modal == null)
+		{
+			PopupUI.ShowToast("Account unavailable");
+			return;
+		}
+		modal.Open();
 	}
 }

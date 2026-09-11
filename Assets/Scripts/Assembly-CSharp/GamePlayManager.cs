@@ -66,14 +66,34 @@ public class GamePlayManager : MonoBehaviour
 		SetStageLevel(GetClearedLevel() + 1);
 	}
 
+	// The server owns progress. The local value is only a cache for offline play
+	// and is never allowed to exceed what the server has acknowledged.
 	public static int GetClearedLevel()
 	{
 		if (_clearedLevel == -1)
 		{
 			_clearedLevel = PlayerPrefs.GetInt("ClearedStage", 0);
 		}
+		if (!Application.isPlaying)
+		{
+			return _clearedLevel;
+		}
+		int authoritative = RankedApi.Instance.ServerClearedLevel;
+		if (authoritative < 0)
+		{
+			return _clearedLevel;
+		}
+		if (authoritative != _clearedLevel)
+		{
+			_clearedLevel = authoritative;
+			PlayerPrefs.SetInt("ClearedStage", _clearedLevel);
+			PlayerPrefs.Save();
+		}
 		return _clearedLevel;
 	}
+
+	// True until the server has told us where the player actually is.
+	public static bool ProgressPending => Application.isPlaying && RankedApi.Instance.ServerClearedLevel < 0;
 
 	// LEVEL EDITOR (no v3.10 counterpart): lets the settings panel read/write the
 	// cleared-stage progress directly. Writes through to PlayerPrefs so it survives offline.
@@ -150,9 +170,22 @@ public class GamePlayManager : MonoBehaviour
 		CurrentState = GameState.Prepare;
 		playerController.Pause();
 		playerController.Restart();
-		stage.Initialize(StageLevel);
-		UIManager.Instance.ShowGamePlayUi();
-		GameStart();
+		// Replaying in-place still needs its own server run; the previous one is settled.
+		RankedApi.Instance.StartRun(StageLevel, delegate(RankedApi.RunChallenge challenge, string failure)
+		{
+			if (failure != null || challenge == null)
+			{
+				GorillaEye.Abandon();
+				PopupUI.ShowToast(string.IsNullOrEmpty(failure)
+					? "Couldn't start the level. Please try again."
+					: failure);
+				return;
+			}
+			GorillaEye.Begin(challenge.run_id, challenge.SeedValue, challenge.tick_rate, challenge.segment_ticks);
+			stage.Initialize(StageLevel);
+			UIManager.Instance.ShowGamePlayUi();
+			GameStart();
+		});
 	}
 
 	public float GorillaFlightDistance()
@@ -181,6 +214,7 @@ public class GamePlayManager : MonoBehaviour
 		InvalidateAttempt();
 		CurrentState = GameState.GameOver;
 		OnGameOver.Invoke();
+		if (GorillaEyeRecorder.Instance != null) GorillaEyeRecorder.Instance.Flush(true);
 		AudioManager.Instance.StopBgm();
 		AudioManager.Instance.PlayGameOverBgm();
 		if (StageLevel == 0)
@@ -218,15 +252,14 @@ public class GamePlayManager : MonoBehaviour
 		CurrentState = GameState.LevelClear;
 		attemptActive = false;
 		attemptVersion++;
+		if (GorillaEyeRecorder.Instance != null) GorillaEyeRecorder.Instance.Flush(true);
 		MMVibrationManager.Haptic(HapticTypes.Success);
 		if (StageLevel > GetClearedLevel())
 		{
-			_clearedLevel = StageLevel;
-			PlayerPrefs.SetInt("ClearedStage", _clearedLevel);
-			PlayFabSendScore.PostLevelModeResult(_clearedLevel);
-			AnalyticsEvent.LevelComplete("levelMode", _clearedLevel);
-			FirebaseAnalyticsManager.Instance.LevelModeEnd(_clearedLevel, 1f);
-			PlayerPrefs.Save();
+			// Progress is settled by the server from the validated trace, never locally.
+			PlayFabSendScore.PostLevelModeResult(StageLevel);
+			AnalyticsEvent.LevelComplete("levelMode", StageLevel);
+			FirebaseAnalyticsManager.Instance.LevelModeEnd(StageLevel, 1f);
 		}
 		AchievementManager.Instance.SendPlay();
 		CurrentState = GameState.LevelClear;
@@ -265,6 +298,11 @@ public class GamePlayManager : MonoBehaviour
 
 	private void BeginPlaying()
 	{
+		// Banana Rush (-1) and endless (0) are not server-validated yet.
+		if (StageLevel >= 1 && !GorillaEye.Active)
+		{
+			Debug.LogError("GorillaEye: level mode started without a server seed; level generation is not validatable.");
+		}
 		attemptActive = true;
 		attemptLevel = StageLevel;
 		CurrentState = ((StageLevel != 0) ? GameState.PlayingLevelMode : GameState.PlayingEndless);

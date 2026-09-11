@@ -47,6 +47,15 @@ public class ChunkController : MonoBehaviour
 
 	private int _chunkBackgroundNum;
 
+	// Draws for a validated run come from the server seed; the draw order here
+	// must match server/internal/sim/level.go GenerateLevel.
+	private FgRandom _random;
+
+	private int NextRange(int min, int max)
+	{
+		return _random != null ? _random.Range(min, max) : Random.Range(min, max);
+	}
+
 	private Vector3 GetObstacleHeadPosition => Vector3.forward * _obstacleHeadPosition;
 
 	private Vector3 GetBackgroundHeadPosition()
@@ -61,6 +70,13 @@ public class ChunkController : MonoBehaviour
 
 	public void Initialize(int stage)
 	{
+		Initialize(stage, GorillaEye.Active ? GorillaEye.Seed : 0uL);
+	}
+
+	// Endless modes are not server-validated yet and still use Unity's RNG.
+	public void Initialize(int stage, ulong seed)
+	{
+		_random = seed != 0uL ? new FgRandom(seed) : null;
 		_stageLevel = stage;
 		if (stageMode == GameMode.SeedStage)
 		{
@@ -70,12 +86,12 @@ public class ChunkController : MonoBehaviour
 			float ratio = Mathf.Clamp01((float)_stageLevel / 36f);
 			_useMaxSeedParts = Mathf.Clamp(Mathf.FloorToInt(ratio * ((float)(partsLength + 1) - 4f) + 4f), 0, partsLength - 1);
 		}
-		else
+		else if (_random == null)
 		{
 			Random.InitState((int)System.DateTime.Now.Ticks);
 		}
 		Instance = this;
-		_chunkBackgroundNum = Random.Range(0, stagePartsAsset.stageBackgrounds.Length);
+		_chunkBackgroundNum = NextRange(0, stagePartsAsset.stageBackgrounds.Length);
 		if (stage == -1)
 		{
 			startObstacleInterval = 14f;
@@ -97,14 +113,14 @@ public class ChunkController : MonoBehaviour
 	{
 		base.enabled = true;
 		_obstacleHeadPosition = CameraController.Instance.transform.position.z + startDelayChunkDistance;
-		riverMaterial.DOColor(riverColors[Random.Range(0, riverColors.Length)], "_Color", 3f);
+		riverMaterial.DOColor(riverColors[NextRange(0, riverColors.Length)], "_Color", 3f);
 		if (_stageLevel >= 1)
 		{
 			levelLength = Mathf.FloorToInt(Mathf.Clamp01((float)_stageLevel * 0.05f) * 24f + 6f);
 		}
 		else if (_stageLevel == -1)
 		{
-			levelLength = Random.Range(1, 6);
+			levelLength = NextRange(1, 6);
 		}
 		backgroundLength = 86 / (int)stagePartsAsset.stageBackgrounds[_chunkBackgroundNum].GetComponent<ChunkBackground>().chunkSize + 2;
 		if (_chunkBackgrounds == null)
@@ -157,13 +173,13 @@ public class ChunkController : MonoBehaviour
 		if (stageMode == GameMode.Endless)
 		{
 			GameObject[] endlessParts = stagePartsAsset.endlessStagePartPrefabs;
-			ChangeAndRepositionObstacle(targetChunk, endlessParts[Random.Range(0, endlessParts.Length)]);
+			ChangeAndRepositionObstacle(targetChunk, endlessParts[NextRange(0, endlessParts.Length)]);
 		}
 		if (stageMode == GameMode.SeedStage)
 		{
 			if (_obstacleProgress < levelLength)
 			{
-				int pick = Random.Range(0, _useMaxSeedParts + 1);
+				int pick = NextRange(0, _useMaxSeedParts + 1);
 				GameObject[] seedParts = stagePartsAsset.seedStageRandomPartPrefabs;
 				// v3.10 bug: clamp upper bound is Length instead of Length - 1, so a maxed pick indexes out of range.
 				ChangeAndRepositionObstacle(targetChunk, seedParts[Mathf.Clamp(pick, 0, seedParts.Length - 1)]);

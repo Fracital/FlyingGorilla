@@ -11,6 +11,7 @@ public class Diamond : StageObject
 		EffectManager.ShowGetCoinEffect(transform.position, "");
 		transform.GetChild(0).gameObject.SetActive(false);
 		Inventory.Diamond.Earn(1);
+		GorillaEye.CountDiamond();
 		AudioManager.PlayOneShot(getFeatherSound);
 		MMVibrationManager.Haptic(HapticTypes.MediumImpact);
 		Object.Destroy(gameObject);
