@@ -1,0 +1,402 @@
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	rediscache "fg-api/internal/cache/redis"
+	"fg-api/internal/fgrand"
+	"fg-api/internal/gorillaeye"
+	"fg-api/internal/runs"
+	"fg-api/internal/sim"
+)
+
+// segmentBodyLimit is larger than the global cap because a segment carries an
+// input trace; it is still far above what 300 run-length-encoded ticks need.
+const segmentBodyLimit = 8192
+
+// RunService serves the GorillaEye run lifecycle: the server issues the seed,
+// replays every segment the client posts, and settles rewards from its own
+// simulation.
+type RunService struct {
+	Runs      *runs.Store
+	Cache     *rediscache.Cache
+	Auth      *AuthService
+	Config    sim.Config
+	Validator gorillaeye.Validator
+	Secret    []byte
+	RunTTL    time.Duration
+}
+
+func (service *RunService) handles(path string) bool {
+	return path == "/v2/runs/start" || strings.HasPrefix(path, "/v2/runs/")
+}
+
+func (service *RunService) ttl() time.Duration {
+	if service.RunTTL > 0 {
+		return service.RunTTL
+	}
+	return time.Hour
+}
+
+// seed is derived per run so it never has to be stored or trusted back.
+func (service *RunService) seed(runID string) uint64 {
+	return fgrand.Seed(service.Secret, "run", runID)
+}
+
+// newRunID is a random UUIDv4; the runs table keys on uuid.
+func newRunID() (string, error) {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", fault(503, "unavailable", "Could not start a run; retry")
+	}
+	raw[6] = (raw[6] & 0x0f) | 0x40
+	raw[8] = (raw[8] & 0x3f) | 0x80
+	hex := hex.EncodeToString(raw[:])
+	return hex[0:8] + "-" + hex[8:12] + "-" + hex[12:16] + "-" + hex[16:20] + "-" + hex[20:], nil
+}
+
+func runStateToSim(state rediscache.RunState) sim.State {
+	return sim.State{
+		Tick:     state.Tick,
+		PosX:     float32(state.PosX),
+		PosZ:     float32(state.PosZ),
+		Speed:    float32(state.Speed),
+		Score:    float32(state.Score),
+		Bananas:  state.Bananas,
+		Diamonds: state.Diamonds,
+		Alive:    state.Alive,
+		Cleared:  state.Cleared,
+	}
+}
+
+func applySimState(state rediscache.RunState, next sim.State) rediscache.RunState {
+	state.Tick = next.Tick
+	state.PosX = float64(next.PosX)
+	state.PosZ = float64(next.PosZ)
+	state.Speed = float64(next.Speed)
+	state.Score = float64(next.Score)
+	state.Bananas = next.Bananas
+	state.Diamonds = next.Diamonds
+	state.Alive = next.Alive
+	state.Cleared = next.Cleared
+	return state
+}
+
+func runFault(err error) error {
+	switch {
+	case errors.Is(err, runs.ErrNotFound):
+		return fault(404, "run_not_found", "Run not found")
+	case errors.Is(err, runs.ErrRunOpen):
+		return fault(409, "run_already_open", "Finish or abandon your current run first")
+	case errors.Is(err, runs.ErrNotOpen):
+		return fault(409, "run_settled", "This run is already settled")
+	case errors.Is(err, rediscache.ErrRunStateLost):
+		return fault(409, gorillaeye.ReasonStateLost, "This run's in-flight state expired; start a new run")
+	case errors.Is(err, rediscache.ErrSegmentConflict):
+		return fault(409, gorillaeye.ReasonConflict, "This segment index was already submitted with different inputs")
+	case errors.Is(err, rediscache.ErrStateConflict):
+		return fault(409, gorillaeye.ReasonOutOfOrder, "Another submission advanced this run; resend from the server's next segment")
+	}
+	return err
+}
+
+func (service *RunService) serve(writer http.ResponseWriter, request *http.Request) {
+	path := request.URL.Path
+	if request.Method != http.MethodPost {
+		methodError(writer, "POST")
+		return
+	}
+	principal, err := service.Auth.principal(request)
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+
+	if path == "/v2/runs/start" {
+		service.start(writer, request, principal.AccountID)
+		return
+	}
+	runID, remainder, found := strings.Cut(strings.TrimPrefix(path, "/v2/runs/"), "/")
+	if !found || remainder != "segments" || runID == "" {
+		writeError(writer, fault(404, "not_found", "Unknown endpoint"))
+		return
+	}
+	service.segment(writer, request, principal.AccountID, runID)
+}
+
+func (service *RunService) start(writer http.ResponseWriter, request *http.Request, accountID string) {
+	ctx := request.Context()
+	var body struct {
+		Mode  string `json:"mode"`
+		Level int    `json:"level"`
+	}
+	if err := decode(writer, request, &body, "mode", "level"); err != nil {
+		writeError(writer, err)
+		return
+	}
+	if body.Mode != "level" {
+		writeError(writer, fault(400, "unsupported_mode", "Only level mode is validated right now"))
+		return
+	}
+	if body.Level < 1 || body.Level > 1000000 {
+		writeError(writer, fault(400, "invalid_level", "level must be between 1 and 1000000"))
+		return
+	}
+
+	// A run left open by an abandoned client must not block the next one. The
+	// only run this can find is the caller's own in this mode, so reclaim it
+	// instead of locking the player out until it expires.
+	if open, err := service.Runs.OpenForAccount(ctx, accountID, body.Mode); err == nil {
+		settled := "abandoned"
+		if time.Now().After(open.ExpiresAt) {
+			settled = "expired"
+		}
+		_ = service.Runs.Settle(ctx, open.ID, settled, "", runs.Reward{})
+		_ = service.Cache.DeleteRunState(ctx, open.ID)
+	} else if !errors.Is(err, runs.ErrNotFound) {
+		writeError(writer, err)
+		return
+	}
+
+	runID, err := newRunID()
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	seed := service.seed(runID)
+	level, err := sim.GenerateLevel(service.Config, seed, body.Level)
+	if err != nil {
+		writeError(writer, fault(500, "level_unavailable", "Level configuration is not usable"))
+		return
+	}
+
+	segmentTicks := service.Config.TickRate * 5
+	maxTicks := sim.MaxTicks(service.Config, level)
+	maxSegments := maxTicks/segmentTicks + 1
+	expiresAt := time.Now().Add(service.ttl())
+
+	record, err := service.Runs.Issue(ctx, runs.Run{
+		ID:           runID,
+		AccountID:    accountID,
+		Mode:         body.Mode,
+		Level:        body.Level,
+		TickRate:     service.Config.TickRate,
+		SegmentTicks: segmentTicks,
+		MaxTicks:     maxTicks,
+		MaxSegments:  maxSegments,
+		ExpiresAt:    expiresAt,
+	}, service.Config.Hash())
+	if err != nil {
+		writeError(writer, runFault(err))
+		return
+	}
+
+	start := sim.NewState(service.Config, level)
+	state := applySimState(rediscache.RunState{
+		RunID:        record.ID,
+		AccountID:    accountID,
+		Mode:         record.Mode,
+		Level:        record.Level,
+		Seed:         seed,
+		TickRate:     record.TickRate,
+		SegmentTicks: record.SegmentTicks,
+		MaxTicks:     record.MaxTicks,
+		MaxSegments:  record.MaxSegments,
+		IssuedAtUnix: record.IssuedAt.Unix(),
+	}, start)
+	state.LastSegmentAtUnix = record.IssuedAt.Unix()
+	if err := service.Cache.CreateRunState(ctx, state, time.Until(expiresAt)); err != nil {
+		_ = service.Runs.Settle(ctx, record.ID, "abandoned", "", runs.Reward{})
+		writeError(writer, runFault(err))
+		return
+	}
+
+	writeJSON(writer, 200, map[string]any{
+		"run_id": record.ID,
+		// Decimal string: a uint64 seed must not round-trip through a double.
+		"seed":          strconv.FormatUint(seed, 10),
+		"mode":          record.Mode,
+		"level":         record.Level,
+		"tick_rate":     record.TickRate,
+		"segment_ticks": record.SegmentTicks,
+		"max_ticks":     record.MaxTicks,
+		"max_segments":  record.MaxSegments,
+		"issued_at":     record.IssuedAt.UTC().Format(time.RFC3339),
+		"expires_at":    record.ExpiresAt.UTC().Format(time.RFC3339),
+	})
+}
+
+func (service *RunService) segment(writer http.ResponseWriter, request *http.Request, accountID, runID string) {
+	ctx := request.Context()
+	var body struct {
+		Index       int       `json:"index"`
+		Inputs      string    `json:"inputs"`
+		ClientState sim.State `json:"client_state"`
+		Final       bool      `json:"final"`
+	}
+	if err := decodeLimited(writer, request, segmentBodyLimit, &body, "index", "inputs", "client_state", "final?"); err != nil {
+		writeError(writer, err)
+		return
+	}
+
+	record, err := service.Runs.ByID(ctx, runID)
+	if err != nil {
+		writeError(writer, runFault(err))
+		return
+	}
+	// Report someone else's run as missing rather than confirming it exists.
+	if record.AccountID != accountID {
+		writeError(writer, runFault(runs.ErrNotFound))
+		return
+	}
+	if !record.Open() {
+		writeError(writer, runFault(runs.ErrNotOpen))
+		return
+	}
+
+	bodyHash := rediscache.SegmentBodyHash(canonicalSegment(body.Index, body.Inputs, body.Final, body.ClientState))
+	if existing, found, err := service.Cache.LoadSegmentReceipt(ctx, runID, body.Index); err != nil {
+		writeError(writer, err)
+		return
+	} else if found {
+		if existing.BodyHash != bodyHash {
+			writeError(writer, runFault(rediscache.ErrSegmentConflict))
+			return
+		}
+		writer.WriteHeader(200)
+		_, _ = writer.Write(existing.Response)
+		return
+	}
+
+	state, err := service.Cache.LoadRunState(ctx, runID)
+	if err != nil {
+		if errors.Is(err, rediscache.ErrRunStateLost) {
+			_ = service.Runs.Settle(context.WithoutCancel(ctx), runID, "abandoned", "", runs.Reward{})
+		}
+		writeError(writer, runFault(err))
+		return
+	}
+	if body.Index != state.NextSegment {
+		writeError(writer, fault(409, gorillaeye.ReasonOutOfOrder,
+			"Send segments in order; the server is waiting for the next one"))
+		return
+	}
+
+	inputs, err := gorillaeye.DecodeInputs(body.Inputs, state.SegmentTicks)
+	if err != nil {
+		writeError(writer, fault(400, gorillaeye.ReasonBadInputs, "Input trace is malformed or too long"))
+		return
+	}
+
+	level, err := sim.GenerateLevel(service.Config, state.Seed, state.Level)
+	if err != nil {
+		writeError(writer, fault(500, "level_unavailable", "Level configuration is not usable"))
+		return
+	}
+
+	now := time.Now()
+	elapsed := now.Sub(time.Unix(state.LastSegmentAtUnix, 0))
+	validator := service.Validator
+	validator.Config = service.Config
+
+	verdict := validator.Validate(gorillaeye.Run{
+		RunID:        state.RunID,
+		AccountID:    state.AccountID,
+		Mode:         state.Mode,
+		Level:        state.Level,
+		Seed:         state.Seed,
+		TickRate:     state.TickRate,
+		SegmentTicks: state.SegmentTicks,
+		MaxTicks:     state.MaxTicks,
+		MaxSegments:  state.MaxSegments,
+		ExpiresAt:    record.ExpiresAt,
+	}, level, runStateToSim(state), gorillaeye.Segment{
+		Index:       body.Index,
+		Inputs:      inputs,
+		ClientState: body.ClientState,
+		Final:       body.Final,
+	}, elapsed, now)
+
+	response := map[string]any{
+		"accepted":     verdict.Accepted,
+		"server_state": verdict.ServerState,
+		"next_index":   verdict.NextSegment,
+	}
+	if verdict.Reason != "" {
+		response["reason"] = verdict.Reason
+	}
+
+	switch {
+	case !verdict.Accepted:
+		_ = service.Runs.Settle(context.WithoutCancel(ctx), runID, "rejected", verdict.Reason, runs.Reward{})
+		_ = service.Cache.DeleteRunState(context.WithoutCancel(ctx), runID)
+		response["settled"] = true
+
+	case verdict.Settled:
+		reward := gorillaeye.Grant(gorillaeye.Run{Level: state.Level}, verdict.ServerState)
+		settleState := "validated"
+		if !verdict.ServerState.Cleared {
+			settleState = "abandoned"
+		}
+		if err := service.Runs.Settle(ctx, runID, settleState, "", runs.Reward{
+			Cleared:  reward.Cleared,
+			Level:    reward.Level,
+			Score:    reward.Score,
+			Bananas:  reward.Bananas,
+			Diamonds: reward.Diamonds,
+		}); err != nil {
+			writeError(writer, runFault(err))
+			return
+		}
+		_ = service.Cache.DeleteRunState(context.WithoutCancel(ctx), runID)
+		response["settled"] = true
+		response["reward"] = map[string]any{
+			"cleared":  reward.Cleared,
+			"level":    reward.Level,
+			"score":    reward.Score,
+			"bananas":  reward.Bananas,
+			"diamonds": reward.Diamonds,
+		}
+
+	default:
+		next := applySimState(state, verdict.ServerState)
+		next.NextSegment = verdict.NextSegment
+		next.LastSegmentAtUnix = now.Unix()
+		if err := service.Cache.AdvanceRunState(ctx, state.NextSegment, next, time.Until(record.ExpiresAt)); err != nil {
+			writeError(writer, runFault(err))
+			return
+		}
+		if err := service.Runs.RecordSegment(ctx, runID, verdict.NextSegment); err != nil {
+			writeError(writer, runFault(err))
+			return
+		}
+		response["settled"] = false
+	}
+
+	encoded, err := json.Marshal(response)
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	// Store the reply so a retried post replays it instead of re-validating.
+	_, _, _ = service.Cache.StoreSegmentReceipt(context.WithoutCancel(ctx), runID, body.Index,
+		rediscache.SegmentReceipt{BodyHash: bodyHash, Response: encoded}, service.ttl())
+
+	writer.WriteHeader(200)
+	_, _ = writer.Write(encoded)
+}
+
+// canonicalSegment is the identity of a submission, so a retry hashes the same
+// way regardless of JSON key order or whitespace.
+func canonicalSegment(index int, inputs string, final bool, clientState sim.State) []byte {
+	encoded, _ := json.Marshal([]any{index, inputs, final, clientState})
+	return encoded
+}

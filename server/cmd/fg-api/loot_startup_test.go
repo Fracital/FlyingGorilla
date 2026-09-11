@@ -11,6 +11,15 @@ func TestLootStartup(t *testing.T) {
 	for _, name := range []string{"FG_MIN_RUN_DURATION", "FG_RUN_TTL", "FG_REQUEST_TIMEOUT", "FG_RATE_PER_MINUTE", "FG_RATE_CAPACITY", "FG_TRUSTED_PROXY"} {
 		t.Setenv(name, "")
 	}
+	// Credentials are valid so loot stays the first thing that can fail; Postgres
+	// is deliberately unreachable so the valid-loot cases stop at the database.
+	t.Setenv("FG_TOKEN_SECRET", strings.Repeat("a1", 32))
+	t.Setenv("FG_POSTGRES_DSN", "postgres://fg:fg@127.0.0.1:1/fg")
+	t.Setenv("FG_POSTGRES_CONNECT_TIMEOUT", "1s")
+	t.Setenv("FG_REDIS_ADDR", "127.0.0.1:1")
+	// GorillaEye is mandatory, so every boot needs a usable sim config and secret.
+	t.Setenv("FG_SIM_CONFIG", "../../config/sim-v1.json")
+	t.Setenv("FG_RUN_SECRET", strings.Repeat("s", 32))
 	data, err := os.ReadFile("../../config/loot-replacement-v1.json")
 	if err != nil {
 		t.Fatal(err)

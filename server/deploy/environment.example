@@ -11,3 +11,28 @@ FG_RATE_PER_MINUTE=120
 FG_RATE_CAPACITY=4096
 # Only set when nginx overwrites X-Real-IP and this loopback peer is trusted.
 FG_TRUSTED_PROXY=127.0.0.1/32
+
+# Required. Startup fails without a reachable Postgres; migrations run on boot.
+FG_POSTGRES_DSN=postgres://fg_api@127.0.0.1:5432/fg_api?sslmode=disable
+FG_POSTGRES_MAX_CONNS=16
+FG_POSTGRES_CONNECT_TIMEOUT=5s
+
+# Required. Holds sessions revocations and in-flight run state.
+FG_REDIS_ADDR=127.0.0.1:6379
+# FG_REDIS_PASSWORD=
+FG_REDIS_DB=0
+FG_REDIS_POOL_SIZE=32
+
+# Required. 32+ bytes o/f hex; rotating it logs every account out.
+FG_TOKEN_SECRET=
+FG_ACCESS_TOKEN_TTL=15m
+FG_REFRESH_TOKEN_TTL=2160h
+# FG_ARGON2_TIME=3
+# FG_ARGON2_MEMORY_KIB=65536
+# FG_ARGON2_THREADS=4
+
+# Required. GorillaEye validates every run; startup fails without these.
+# Ship server/config/sim-v1.json, generated from the real chunk prefabs.
+FG_SIM_CONFIG=/etc/fg-api/sim-v1.json
+# Required. 32+ bytes seeding run levels; rotating it invalidates live runs.
+FG_RUN_SECRET=

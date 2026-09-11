@@ -14,7 +14,15 @@ import (
 	"syscall"
 	"time"
 
+	"fg-api/internal/accounts"
 	"fg-api/internal/api"
+	"fg-api/internal/auth"
+	rediscache "fg-api/internal/cache/redis"
+	"fg-api/internal/gorillaeye"
+	"fg-api/internal/pg"
+	"fg-api/internal/runs"
+	"fg-api/internal/sim"
+	"fg-api/migrations"
 )
 
 func env(name, fallback string) string {
@@ -37,6 +45,25 @@ func integer(name string, fallback, maximum int) (int, error) {
 	}
 	return value, nil
 }
+
+// Absent config means run validation stays off; unusable config is fatal.
+func loadSimConfig() (*sim.Config, error) {
+	path := os.Getenv("FG_SIM_CONFIG")
+	if path == "" {
+		return nil, nil
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, errors.New("cannot open FG_SIM_CONFIG")
+	}
+	defer file.Close()
+	config, err := sim.LoadConfig(file)
+	if err != nil {
+		return nil, errors.New("invalid FG_SIM_CONFIG")
+	}
+	return &config, nil
+}
+
 func run() error {
 	timeout, err := duration("FG_REQUEST_TIMEOUT", "5s")
 	if err != nil || timeout <= 0 || timeout > 30*time.Second {
@@ -69,14 +96,92 @@ func run() error {
 			return errors.New("invalid FG_LOOT_CONFIG")
 		}
 	}
+	// Every credential and config check runs before anything is opened or bound.
+	tokenConfig, err := auth.TokenConfigFromEnv()
+	if err != nil {
+		return errors.New("invalid FG_TOKEN_SECRET")
+	}
+	argon2Params, err := auth.Argon2ParamsFromEnv()
+	if err != nil {
+		return err
+	}
+	pgConfig, err := pg.ConfigFromEnv()
+	if err != nil {
+		return err
+	}
+	redisConfig, err := rediscache.ConfigFromEnv()
+	if err != nil {
+		return err
+	}
+	simConfig, err := loadSimConfig()
+	if err != nil {
+		return err
+	}
+	// GorillaEye is not optional: without a sim config the server cannot validate anything.
+	if simConfig == nil {
+		return errors.New("FG_SIM_CONFIG is required")
+	}
+	runSecret := []byte(os.Getenv("FG_RUN_SECRET"))
+	if len(runSecret) < 32 {
+		return errors.New("FG_RUN_SECRET must be at least 32 bytes")
+	}
+
+	boot, cancelBoot := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancelBoot()
+
+	pool, err := pg.Connect(boot, pgConfig)
+	if err != nil {
+		return errors.New("database initialization failed")
+	}
+	defer pool.Close()
+	applied, err := pg.Migrate(boot, pool, migrations.FS)
+	if err != nil {
+		log.Print(err)
+		return errors.New("database migration failed")
+	}
+	if applied > 0 {
+		log.Printf("fg-api applied %d migration(s)", applied)
+	}
+
+	cache, err := rediscache.Connect(boot, redisConfig)
+	if err != nil {
+		return errors.New("cache initialization failed")
+	}
+	defer cache.Close()
+
 	store, err := api.Open(env("FG_DB_PATH", "/var/lib/fg-api/state.db"), time.Now)
 	if err != nil {
 		return errors.New("database initialization failed")
 	}
 	defer store.Close()
+
+	authService := &api.AuthService{
+		Accounts:    accounts.NewStore(pool),
+		Tokens:      auth.NewTokens(tokenConfig, time.Now),
+		Revocations: cache,
+		Argon2:      argon2Params,
+	}
+	runService := &api.RunService{
+		Runs:   runs.NewStore(pool),
+		Cache:  cache,
+		Auth:   authService,
+		Config: *simConfig,
+		Validator: gorillaeye.Validator{
+			Config:    *simConfig,
+			Limits:    gorillaeye.DefaultHeuristicLimits(),
+			Pacing:    gorillaeye.DefaultPacing(),
+			Tolerance: 1e-3,
+		},
+		Secret: runSecret,
+		RunTTL: time.Hour,
+	}
+
 	server := &http.Server{
-		Addr:              env("FG_LISTEN", "127.0.0.1:8787"),
-		Handler:           api.NewHandler(store, api.HTTPConfig{RequestTimeout: timeout, RatePerMinute: rate, RateCapacity: capacity, TrustedProxy: trusted, Loot: loot}),
+		Addr: env("FG_LISTEN", "127.0.0.1:8787"),
+		Handler: api.NewHandler(store, api.HTTPConfig{
+			RequestTimeout: timeout, RatePerMinute: rate, RateCapacity: capacity,
+			TrustedProxy: trusted, Loot: loot, Auth: authService, Runs: runService,
+		}),
 		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: timeout + 5*time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 8192,
 	}

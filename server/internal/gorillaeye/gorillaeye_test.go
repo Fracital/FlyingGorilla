@@ -1,0 +1,392 @@
+package gorillaeye
+
+import (
+	"encoding/base64"
+	"strings"
+	"testing"
+	"time"
+
+	"fg-api/internal/sim"
+)
+
+func testConfig() sim.Config {
+	return sim.Config{
+		TickRate:                60,
+		ObstacleInterval:        14,
+		StartDelayChunkDistance: 42,
+		StartPlayerZ:            0,
+		PlayerHalfWidth:         0.5,
+		BackgroundCount:         4,
+		RiverColorCount:         3,
+		LevelModeSpeed:          [6]float32{25, 25, 25, 25, 25, 60},
+		SeedParts: []sim.Part{
+			{ID: "open"},
+			{ID: "left-wall", Bands: []sim.Band{{ZDepth: 2, MinX: -3, MaxX: -0.5}}},
+		},
+	}
+}
+
+func testLevel(config sim.Config) sim.Level {
+	return sim.Level{
+		Level:      1,
+		Length:     2,
+		StartSpeed: 25,
+		GoalZ:      config.ObstacleInterval*2 + config.StartDelayChunkDistance,
+		Obstacles: []sim.Obstacle{
+			{PartIndex: 1, PosZ: config.StartDelayChunkDistance},
+			{PartIndex: 0, PosZ: config.StartDelayChunkDistance + config.ObstacleInterval},
+			{IsGoal: true, PartIndex: -1, PosZ: config.StartDelayChunkDistance + config.ObstacleInterval*2},
+		},
+	}
+}
+
+func testRun() Run {
+	return Run{
+		RunID:        "run-1",
+		AccountID:    "account-1",
+		Mode:         "level",
+		Level:        1,
+		TickRate:     60,
+		SegmentTicks: 300,
+		MaxTicks:     36000,
+		MaxSegments:  120,
+		ExpiresAt:    time.Now().Add(time.Hour),
+	}
+}
+
+func testValidator() Validator {
+	return Validator{
+		Config:    testConfig(),
+		Limits:    DefaultHeuristicLimits(),
+		Pacing:    DefaultPacing(),
+		Tolerance: 1e-3,
+	}
+}
+
+// humanInputs holds right for most of the segment with a couple of adjustments.
+func humanInputs(count int) []sim.QuantizedInput {
+	inputs := make([]sim.QuantizedInput, count)
+	for index := range inputs {
+		switch {
+		case index < count/3:
+			inputs[index] = 100
+		case index < 2*count/3:
+			inputs[index] = 80
+		default:
+			inputs[index] = 100
+		}
+	}
+	return inputs
+}
+
+func segmentDuration(run Run, ticks int) time.Duration {
+	return time.Duration(float64(ticks) / float64(run.TickRate) * float64(time.Second))
+}
+
+func TestEncodeDecodeInputsRoundTrip(t *testing.T) {
+	original := humanInputs(300)
+	decoded, err := DecodeInputs(EncodeInputs(original), 300)
+	if err != nil {
+		t.Fatalf("DecodeInputs: %v", err)
+	}
+	if len(decoded) != len(original) {
+		t.Fatalf("got %d inputs, want %d", len(decoded), len(original))
+	}
+	for index := range original {
+		if decoded[index] != original[index] {
+			t.Fatalf("input %d: got %d want %d", index, decoded[index], original[index])
+		}
+	}
+}
+
+func TestEncodeInputsIsCompact(t *testing.T) {
+	held := make([]sim.QuantizedInput, 300)
+	for index := range held {
+		held[index] = 100
+	}
+	// 300 ticks of held input must not cost anywhere near 300 bytes.
+	if encoded := EncodeInputs(held); len(encoded) > 16 {
+		t.Fatalf("held segment encoded to %d chars: %q", len(encoded), encoded)
+	}
+}
+
+func encodeRaw(raw []byte) string {
+	return base64.RawStdEncoding.EncodeToString(raw)
+}
+
+func TestDecodeInputsRejectsBadTraces(t *testing.T) {
+	cases := map[string]string{
+		"not base64":   "!!!!",
+		"odd length":   "AQ",
+		"empty":        "",
+		"zero run":     encodeRaw([]byte{0, 100}),
+		"out of range": encodeRaw([]byte{1, 150}),
+	}
+	for name, encoded := range cases {
+		if _, err := DecodeInputs(encoded, 300); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+func TestDecodeInputsRejectsOverlongSegment(t *testing.T) {
+	long := make([]sim.QuantizedInput, 400)
+	for index := range long {
+		long[index] = 50
+	}
+	if _, err := DecodeInputs(EncodeInputs(long), 300); err == nil {
+		t.Fatal("expected an over-long trace to be rejected")
+	}
+}
+
+func TestInspectInputsAcceptsHumanTrace(t *testing.T) {
+	if reason := InspectInputs(humanInputs(300), DefaultHeuristicLimits(), true); reason != "" {
+		t.Fatalf("human trace rejected as %s", reason)
+	}
+}
+
+func TestInspectInputsRejectsSyntheticTraces(t *testing.T) {
+	flat := make([]sim.QuantizedInput, 300)
+	if reason := InspectInputs(flat, DefaultHeuristicLimits(), true); reason != ReasonInputFlood {
+		t.Fatalf("all-zero trace: got %q", reason)
+	}
+
+	alternating := make([]sim.QuantizedInput, 300)
+	for index := range alternating {
+		if index%2 == 0 {
+			alternating[index] = 100
+		} else {
+			alternating[index] = -100
+		}
+	}
+	if reason := InspectInputs(alternating, DefaultHeuristicLimits(), true); reason != ReasonInputFlood {
+		t.Fatalf("frame-perfect trace: got %q", reason)
+	}
+
+	if reason := InspectInputs(nil, DefaultHeuristicLimits(), true); reason != ReasonBadInputs {
+		t.Fatalf("empty trace: got %q", reason)
+	}
+}
+
+// A short finishing segment may legitimately be a single held value.
+func TestInspectInputsExemptsShortFinalSegment(t *testing.T) {
+	short := make([]sim.QuantizedInput, 12)
+	for index := range short {
+		short[index] = 100
+	}
+	if reason := InspectInputs(short, DefaultHeuristicLimits(), false); reason != "" {
+		t.Fatalf("short final segment rejected as %s", reason)
+	}
+	if reason := InspectInputs(short, DefaultHeuristicLimits(), true); reason != ReasonInputFlood {
+		t.Fatalf("full segment of one value should fail, got %q", reason)
+	}
+}
+
+func TestValidateAcceptsHonestSegment(t *testing.T) {
+	validator := testValidator()
+	run := testRun()
+	level := testLevel(validator.Config)
+	state := sim.NewState(validator.Config, level)
+
+	inputs := humanInputs(300)
+	expected := sim.Advance(validator.Config, level, state, inputs)
+	segment := Segment{Index: 0, Inputs: inputs, ClientState: expected}
+
+	verdict := validator.Validate(run, level, state, segment, segmentDuration(run, 300), time.Now())
+	if !verdict.Accepted {
+		t.Fatalf("honest segment rejected: %s", verdict.Reason)
+	}
+	if verdict.NextSegment != 1 {
+		t.Fatalf("next segment %d", verdict.NextSegment)
+	}
+}
+
+func TestValidateRejectsMismatchedClientState(t *testing.T) {
+	validator := testValidator()
+	run := testRun()
+	level := testLevel(validator.Config)
+	state := sim.NewState(validator.Config, level)
+
+	inputs := humanInputs(300)
+	lied := sim.Advance(validator.Config, level, state, inputs)
+	lied.Score += 500
+	segment := Segment{Index: 0, Inputs: inputs, ClientState: lied}
+
+	verdict := validator.Validate(run, level, state, segment, segmentDuration(run, 300), time.Now())
+	if verdict.Accepted || verdict.Reason != ReasonReplayMismatch {
+		t.Fatalf("got accepted=%v reason=%s", verdict.Accepted, verdict.Reason)
+	}
+	if !verdict.Settled {
+		t.Fatal("a rejected run must settle")
+	}
+}
+
+func TestValidateRejectsUnreportedDeath(t *testing.T) {
+	validator := testValidator()
+	run := testRun()
+	level := testLevel(validator.Config)
+	state := sim.NewState(validator.Config, level)
+
+	// Steering into the left wall kills the run; the client claims otherwise.
+	inputs := make([]sim.QuantizedInput, 300)
+	for index := range inputs {
+		inputs[index] = -100
+		if index%12 < 4 {
+			inputs[index] = -80
+		}
+	}
+	claimed := sim.Advance(validator.Config, level, state, inputs)
+	claimed.Alive = true
+	segment := Segment{Index: 0, Inputs: inputs, ClientState: claimed}
+
+	verdict := validator.Validate(run, level, state, segment, segmentDuration(run, 300), time.Now())
+	if verdict.Accepted || verdict.Reason != ReasonDeathDetected {
+		t.Fatalf("got accepted=%v reason=%s", verdict.Accepted, verdict.Reason)
+	}
+}
+
+func TestValidateRejectsTooFastSegment(t *testing.T) {
+	validator := testValidator()
+	run := testRun()
+	level := testLevel(validator.Config)
+	state := sim.NewState(validator.Config, level)
+
+	inputs := humanInputs(300)
+	segment := Segment{Index: 0, Inputs: inputs, ClientState: sim.Advance(validator.Config, level, state, inputs)}
+
+	verdict := validator.Validate(run, level, state, segment, 100*time.Millisecond, time.Now())
+	if verdict.Accepted || verdict.Reason != ReasonTooFast {
+		t.Fatalf("got accepted=%v reason=%s", verdict.Accepted, verdict.Reason)
+	}
+}
+
+// A slow segment alone is not proof of cheating.
+func TestValidateToleratesSlowSegment(t *testing.T) {
+	validator := testValidator()
+	run := testRun()
+	level := testLevel(validator.Config)
+	state := sim.NewState(validator.Config, level)
+
+	inputs := humanInputs(300)
+	segment := Segment{Index: 0, Inputs: inputs, ClientState: sim.Advance(validator.Config, level, state, inputs)}
+
+	verdict := validator.Validate(run, level, state, segment, 60*time.Second, time.Now())
+	if !verdict.Accepted {
+		t.Fatalf("slow segment rejected: %s", verdict.Reason)
+	}
+}
+
+func TestValidateRejectsExpiredAndOverBudgetRuns(t *testing.T) {
+	validator := testValidator()
+	level := testLevel(validator.Config)
+	state := sim.NewState(validator.Config, level)
+	inputs := humanInputs(300)
+	segment := Segment{Index: 0, Inputs: inputs, ClientState: sim.Advance(validator.Config, level, state, inputs)}
+	elapsed := segmentDuration(testRun(), 300)
+
+	expired := testRun()
+	expired.ExpiresAt = time.Now().Add(-time.Minute)
+	if verdict := validator.Validate(expired, level, state, segment, elapsed, time.Now()); verdict.Reason != ReasonExpired {
+		t.Fatalf("expired run: got %s", verdict.Reason)
+	}
+
+	budget := testRun()
+	budget.MaxSegments = 1
+	overBudget := segment
+	overBudget.Index = 1
+	if verdict := validator.Validate(budget, level, state, overBudget, elapsed, time.Now()); verdict.Reason != ReasonBudget {
+		t.Fatalf("over-budget run: got %s", verdict.Reason)
+	}
+
+	tickBudget := testRun()
+	tickBudget.MaxTicks = 100
+	if verdict := validator.Validate(tickBudget, level, state, segment, elapsed, time.Now()); verdict.Reason != ReasonBudget {
+		t.Fatalf("tick budget: got %s", verdict.Reason)
+	}
+}
+
+func TestValidateFinalSegmentMustReachGoal(t *testing.T) {
+	validator := testValidator()
+	run := testRun()
+	level := testLevel(validator.Config)
+	state := sim.NewState(validator.Config, level)
+
+	inputs := humanInputs(60)
+	segment := Segment{
+		Index:       0,
+		Inputs:      inputs,
+		ClientState: sim.Advance(validator.Config, level, state, inputs),
+		Final:       true,
+	}
+	verdict := validator.Validate(run, level, state, segment, segmentDuration(run, 60), time.Now())
+	if verdict.Accepted || verdict.Reason != ReasonReplayMismatch {
+		t.Fatalf("premature final segment: accepted=%v reason=%s", verdict.Accepted, verdict.Reason)
+	}
+}
+
+func TestLyingClientIsAlwaysRejected(t *testing.T) {
+	validator := testValidator()
+	run := testRun()
+	level := testLevel(validator.Config)
+	state := sim.NewState(validator.Config, level)
+
+	inputs := humanInputs(300)
+	lied := sim.Advance(validator.Config, level, state, inputs)
+	lied.Score += 500
+	segment := Segment{Index: 0, Inputs: inputs, ClientState: lied}
+
+	verdict := validator.Validate(run, level, state, segment, segmentDuration(run, 300), time.Now())
+	if verdict.Accepted {
+		t.Fatal("an inflated client score must never be accepted")
+	}
+	if verdict.Reason != ReasonReplayMismatch {
+		t.Fatalf("wrong reason: %q", verdict.Reason)
+	}
+	if !verdict.Settled {
+		t.Fatal("a rejected run must be settled")
+	}
+}
+
+func TestStructuralLimitsRejected(t *testing.T) {
+	validator := testValidator()
+	level := testLevel(validator.Config)
+	state := sim.NewState(validator.Config, level)
+	inputs := humanInputs(300)
+	segment := Segment{Index: 0, Inputs: inputs, ClientState: sim.Advance(validator.Config, level, state, inputs)}
+
+	expired := testRun()
+	expired.ExpiresAt = time.Now().Add(-time.Minute)
+	if verdict := validator.Validate(expired, level, state, segment, segmentDuration(expired, 300), time.Now()); verdict.Accepted {
+		t.Fatal("accepted an expired run")
+	}
+}
+
+func TestGrantUsesServerState(t *testing.T) {
+	run := testRun()
+	cleared := sim.State{Score: 42.9, Bananas: 3, Diamonds: 1, Alive: true, Cleared: true}
+	reward := Grant(run, cleared)
+	if !reward.Cleared || reward.Level != run.Level {
+		t.Fatalf("cleared reward: %+v", reward)
+	}
+	if reward.Score != 42 || reward.Bananas != 3 || reward.Diamonds != 1 {
+		t.Fatalf("reward did not come from server state: %+v", reward)
+	}
+
+	died := sim.State{Score: 10.5, Bananas: 2}
+	if reward := Grant(run, died); reward.Cleared || reward.Level != 0 {
+		t.Fatalf("death must not grant a level: %+v", reward)
+	}
+}
+
+func TestReasonCodesAreStable(t *testing.T) {
+	// These strings are part of the client contract.
+	for _, reason := range []string{
+		ReasonReplayMismatch, ReasonDeathDetected, ReasonInputFlood, ReasonTooFast,
+		ReasonExpired, ReasonRewardMismatch, ReasonOutOfOrder, ReasonConflict,
+		ReasonBudget, ReasonStateLost, ReasonBadInputs,
+	} {
+		if reason == "" || strings.ContainsAny(reason, " \t") {
+			t.Fatalf("reason code %q is not a bare token", reason)
+		}
+	}
+}

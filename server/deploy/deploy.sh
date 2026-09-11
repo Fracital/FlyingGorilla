@@ -16,7 +16,8 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "${staging_bin}" ./c
 
 # Collect artifacts. The loot tables are optional so a deploy still works with chest
 # opening disabled, and the environment file is never shipped: it holds host config.
-files=("${staging_bin}" deploy/fg-api.service deploy/publish_latest.py)
+# sim-v1.json is required: GorillaEye refuses to start without it.
+files=("${staging_bin}" deploy/fg-api.service deploy/publish_latest.py config/sim-v1.json)
 for optional in config/loot-replacement-v1.json config/loot-tiers-v1.json; do
 	[[ -e "${optional}" ]] && files+=("${optional}")
 done

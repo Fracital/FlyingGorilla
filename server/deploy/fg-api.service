@@ -1,6 +1,7 @@
 [Unit]
 Description=Flying Gorilla level progression API
-After=network.target
+After=network.target postgresql.service redis.service
+Wants=postgresql.service redis.service
 StartLimitIntervalSec=60
 StartLimitBurst=5
 
