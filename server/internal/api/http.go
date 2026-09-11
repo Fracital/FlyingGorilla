@@ -26,6 +26,8 @@ type HTTPConfig struct {
 	Loot           *LootConfig
 	// Nil until the Postgres-backed account system is in the boot path.
 	Auth *AuthService
+	// Nil when GorillaEye has no simulation config and run validation is off.
+	Runs *RunService
 }
 
 type API struct {
@@ -75,15 +77,19 @@ func writeError(writer http.ResponseWriter, err error) {
 }
 
 func decode(writer http.ResponseWriter, request *http.Request, target any, fields ...string) error {
+	return decodeLimited(writer, request, 4096, target, fields...)
+}
+
+func decodeLimited(writer http.ResponseWriter, request *http.Request, limit int64, target any, fields ...string) error {
 	mediaType, _, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
 		return fault(415, "unsupported_media_type", "Content-Type must be application/json")
 	}
-	data, err := io.ReadAll(http.MaxBytesReader(writer, request.Body, 4096))
+	data, err := io.ReadAll(http.MaxBytesReader(writer, request.Body, limit))
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			return fault(413, "body_too_large", "JSON body exceeds 4096 bytes")
+			return fault(413, "body_too_large", "JSON body exceeds "+strconv.FormatInt(limit, 10)+" bytes")
 		}
 		return fault(400, "invalid_json", "Could not read JSON body")
 	}
@@ -165,6 +171,10 @@ func (service *API) serve(writer http.ResponseWriter, request *http.Request) {
 	ctx := request.Context()
 	if service.config.Auth != nil && service.config.Auth.handles(path) {
 		service.config.Auth.serve(writer, request, ip)
+		return
+	}
+	if service.config.Runs != nil && service.config.Runs.handles(path) {
+		service.config.Runs.serve(writer, request)
 		return
 	}
 	if path == "/v1/config" || path == "/v1/leaderboard/status" {

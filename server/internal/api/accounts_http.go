@@ -74,6 +74,8 @@ func storeFault(err error) error {
 		return fault(401, "invalid_refresh_token", "Refresh token is invalid or expired")
 	case errors.Is(err, accounts.ErrSessionReplayed):
 		return fault(401, "refresh_token_reused", "Refresh token was already used; all sessions in this family were signed out")
+	case errors.Is(err, accounts.ErrIdempotencyConflict):
+		return fault(409, "idempotency_conflict", "That idempotency key was already used with a different value")
 	}
 	return err
 }
@@ -140,12 +142,17 @@ func (service *AuthService) principal(request *http.Request) (auth.Principal, er
 	return principal, nil
 }
 
-// handles reports whether this service owns the path.
+// handles reports whether this service owns the path. The account system is
+// Postgres-backed and lives on /v2; /v1 stays with the legacy bbolt store.
 func (service *AuthService) handles(path string) bool {
-	return path == "/v1/accounts/anonymous" ||
-		path == "/v1/account" ||
-		strings.HasPrefix(path, "/v1/account/") ||
-		strings.HasPrefix(path, "/v1/auth/")
+	return path == "/v2/accounts/anonymous" ||
+		path == "/v2/me" ||
+		path == "/v2/stats/level" ||
+		path == "/v2/stats/endless" ||
+		path == "/v2/stats/slot" ||
+		path == "/v2/account" ||
+		strings.HasPrefix(path, "/v2/account/") ||
+		strings.HasPrefix(path, "/v2/auth/")
 }
 
 func (service *AuthService) serve(writer http.ResponseWriter, request *http.Request, ip string) {
@@ -153,7 +160,7 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 	path := request.URL.Path
 
 	switch path {
-	case "/v1/accounts/anonymous":
+	case "/v2/accounts/anonymous":
 		if request.Method != http.MethodPost {
 			methodError(writer, "POST")
 			return
@@ -190,7 +197,7 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 		}
 		writeJSON(writer, 200, map[string]any{"account": accountView(account), "tokens": tokens, "created": created})
 
-	case "/v1/auth/login":
+	case "/v2/auth/login":
 		if request.Method != http.MethodPost {
 			methodError(writer, "POST")
 			return
@@ -242,7 +249,7 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 		}
 		writeJSON(writer, 200, map[string]any{"account": accountView(account), "tokens": tokens})
 
-	case "/v1/auth/refresh":
+	case "/v2/auth/refresh":
 		if request.Method != http.MethodPost {
 			methodError(writer, "POST")
 			return
@@ -290,7 +297,7 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 			},
 		})
 
-	case "/v1/auth/logout":
+	case "/v2/auth/logout":
 		if request.Method != http.MethodPost {
 			methodError(writer, "POST")
 			return
@@ -308,7 +315,7 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 		service.revoke(ctx, principal.SessionID)
 		writeJSON(writer, 200, map[string]any{"signed_out": 1})
 
-	case "/v1/auth/logout-all":
+	case "/v2/auth/logout-all":
 		if request.Method != http.MethodPost {
 			methodError(writer, "POST")
 			return
@@ -326,7 +333,7 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 		service.revoke(ctx, ids...)
 		writeJSON(writer, 200, map[string]any{"signed_out": len(ids)})
 
-	case "/v1/account":
+	case "/v2/account":
 		principal, err := service.principal(request)
 		if err != nil {
 			writeError(writer, err)
@@ -375,7 +382,169 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 			methodError(writer, "GET, PATCH, DELETE")
 		}
 
-	case "/v1/account/claim":
+	// The legacy /v1/me is bound to the bbolt token store and cannot validate an
+	// account-system access token; this serves the same shape from Postgres.
+	case "/v2/me":
+		if request.Method != http.MethodGet {
+			methodError(writer, "GET")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		account, err := service.Accounts.ByID(ctx, principal.AccountID)
+		if err != nil {
+			writeError(writer, storeFault(err))
+			return
+		}
+		progress, err := service.Accounts.Progress(ctx, principal.AccountID)
+		if err != nil {
+			writeError(writer, storeFault(err))
+			return
+		}
+		writeJSON(writer, 200, MeReply{Player: Player{
+			ID:               account.ID,
+			DisplayName:      account.DisplayName,
+			ClearedLevel:     progress.ClearedLevel,
+			PlayerRank:       progress.PlayerRank,
+			EndlessBest:      progress.EndlessBest,
+			SlotMachineLevel: progress.SlotMachineLevel,
+			ChestProgress:    progress.ChestProgress,
+		}})
+
+	// The legacy /v1/stats/level writes to bbolt, which the account system never
+	// reads; this advances the Postgres progress row that /v2/me serves.
+	case "/v2/stats/level":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		var body struct {
+			Level int `json:"level"`
+		}
+		if err := decode(writer, request, &body, "level"); err != nil {
+			writeError(writer, err)
+			return
+		}
+		if body.Level < 1 || body.Level > 1000000 {
+			writeError(writer, fault(400, "invalid_level", "Level must be between 1 and 1000000"))
+			return
+		}
+		account, err := service.Accounts.ByID(ctx, principal.AccountID)
+		if err != nil {
+			writeError(writer, storeFault(err))
+			return
+		}
+		progress, err := service.Accounts.SubmitLevel(ctx, principal.AccountID, body.Level)
+		if err != nil {
+			writeError(writer, storeFault(err))
+			return
+		}
+		writeJSON(writer, 200, MeReply{Player: Player{
+			ID:               account.ID,
+			DisplayName:      account.DisplayName,
+			ClearedLevel:     progress.ClearedLevel,
+			PlayerRank:       progress.PlayerRank,
+			EndlessBest:      progress.EndlessBest,
+			SlotMachineLevel: progress.SlotMachineLevel,
+			ChestProgress:    progress.ChestProgress,
+		}})
+
+	case "/v2/stats/endless":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		var body struct {
+			Score          int    `json:"score"`
+			IdempotencyKey string `json:"idempotency_key"`
+		}
+		if err := decode(writer, request, &body, "score", "idempotency_key"); err != nil {
+			writeError(writer, err)
+			return
+		}
+		if body.Score < 0 || body.Score > 1000000000 {
+			writeError(writer, fault(400, "invalid_score", "Score must be between 0 and 1000000000"))
+			return
+		}
+		if len(body.IdempotencyKey) < 8 || len(body.IdempotencyKey) > 128 {
+			writeError(writer, fault(400, "invalid_idempotency_key", "idempotency_key must be 8 to 128 characters"))
+			return
+		}
+		account, err := service.Accounts.ByID(ctx, principal.AccountID)
+		if err != nil {
+			writeError(writer, storeFault(err))
+			return
+		}
+		progress, err := service.Accounts.SubmitEndless(ctx, principal.AccountID, body.Score, sha256.Sum256([]byte(body.IdempotencyKey)))
+		if err != nil {
+			writeError(writer, storeFault(err))
+			return
+		}
+		writeJSON(writer, 200, MeReply{Player: Player{
+			ID:               account.ID,
+			DisplayName:      account.DisplayName,
+			ClearedLevel:     progress.ClearedLevel,
+			PlayerRank:       progress.PlayerRank,
+			EndlessBest:      progress.EndlessBest,
+			SlotMachineLevel: progress.SlotMachineLevel,
+			ChestProgress:    progress.ChestProgress,
+		}})
+
+	case "/v2/stats/slot":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		var body struct {
+			Level int `json:"level"`
+		}
+		if err := decode(writer, request, &body, "level"); err != nil {
+			writeError(writer, err)
+			return
+		}
+		if body.Level < 1 || body.Level > 1000000 {
+			writeError(writer, fault(400, "invalid_level", "Level must be between 1 and 1000000"))
+			return
+		}
+		account, err := service.Accounts.ByID(ctx, principal.AccountID)
+		if err != nil {
+			writeError(writer, storeFault(err))
+			return
+		}
+		progress, err := service.Accounts.SubmitSlot(ctx, principal.AccountID, body.Level)
+		if err != nil {
+			writeError(writer, storeFault(err))
+			return
+		}
+		writeJSON(writer, 200, MeReply{Player: Player{
+			ID:               account.ID,
+			DisplayName:      account.DisplayName,
+			ClearedLevel:     progress.ClearedLevel,
+			PlayerRank:       progress.PlayerRank,
+			EndlessBest:      progress.EndlessBest,
+			SlotMachineLevel: progress.SlotMachineLevel,
+			ChestProgress:    progress.ChestProgress,
+		}})
+
+	case "/v2/account/claim":
 		if request.Method != http.MethodPost {
 			methodError(writer, "POST")
 			return
@@ -416,7 +585,7 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 		}
 		writeJSON(writer, 200, map[string]any{"account": accountView(account), "tokens": tokens})
 
-	case "/v1/account/password":
+	case "/v2/account/password":
 		if request.Method != http.MethodPost {
 			methodError(writer, "POST")
 			return
@@ -470,7 +639,7 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 		}
 		writeJSON(writer, 200, map[string]any{"tokens": tokens, "signed_out": len(ids)})
 
-	case "/v1/account/link-device":
+	case "/v2/account/link-device":
 		if request.Method != http.MethodPost {
 			methodError(writer, "POST")
 			return
@@ -498,7 +667,7 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 		}
 		writeJSON(writer, 200, map[string]any{"linked": true})
 
-	case "/v1/account/sessions":
+	case "/v2/account/sessions":
 		if request.Method != http.MethodGet {
 			methodError(writer, "GET")
 			return
@@ -526,7 +695,7 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 		writeJSON(writer, 200, map[string]any{"sessions": views})
 
 	default:
-		sessionID, found := strings.CutPrefix(path, "/v1/account/sessions/")
+		sessionID, found := strings.CutPrefix(path, "/v2/account/sessions/")
 		if !found || sessionID == "" || strings.Contains(sessionID, "/") {
 			writeError(writer, fault(404, "not_found", "Route not found"))
 			return

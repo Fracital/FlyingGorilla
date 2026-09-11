@@ -22,6 +22,8 @@ var (
 	ErrSessionNotFound = errors.New("accounts: session not found")
 	ErrSessionReplayed = errors.New("accounts: refresh token reused")
 	ErrDeviceLinked    = errors.New("accounts: device already linked to another account")
+
+	ErrIdempotencyConflict = errors.New("accounts: idempotency key reused with a different value")
 )
 
 // Account mirrors a row of the accounts table.
@@ -45,6 +47,15 @@ type Session struct {
 	ExpiresAt time.Time
 	Revoked   bool
 	UserAgent string
+}
+
+// Progress mirrors the progress row that drives the menu level.
+type Progress struct {
+	ClearedLevel     int
+	EndlessBest      int
+	SlotMachineLevel int
+	PlayerRank       int
+	ChestProgress    int
 }
 
 type Store struct {
@@ -122,6 +133,111 @@ func (s *Store) EnsureAnonymous(ctx context.Context, deviceDigest [32]byte, disp
 
 func (s *Store) ByID(ctx context.Context, accountID string) (Account, error) {
 	return scanAccount(s.pool.QueryRow(ctx, `SELECT `+accountColumns+` FROM accounts WHERE id = $1`, accountID))
+}
+
+func (s *Store) Progress(ctx context.Context, accountID string) (Progress, error) {
+	var progress Progress
+	err := s.pool.QueryRow(ctx,
+		`SELECT cleared_level, endless_best, slot_machine_level, player_rank, chest_progress
+		FROM progress WHERE account_id = $1`, accountID).
+		Scan(&progress.ClearedLevel, &progress.EndlessBest, &progress.SlotMachineLevel,
+			&progress.PlayerRank, &progress.ChestProgress)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Progress{}, ErrNotFound
+	}
+	if err != nil {
+		return Progress{}, fmt.Errorf("accounts: scan progress: %w", err)
+	}
+	return progress, nil
+}
+
+// SubmitLevel records a cleared level. Progress only ever moves forward, so a
+// replayed or out-of-order submission cannot lower it.
+func (s *Store) SubmitLevel(ctx context.Context, accountID string, level int) (Progress, error) {
+	var progress Progress
+	err := s.pool.QueryRow(ctx,
+		`UPDATE progress SET cleared_level = GREATEST(cleared_level, $2), updated_at = now()
+		WHERE account_id = $1
+		RETURNING cleared_level, endless_best, slot_machine_level, player_rank, chest_progress`,
+		accountID, level).
+		Scan(&progress.ClearedLevel, &progress.EndlessBest, &progress.SlotMachineLevel,
+			&progress.PlayerRank, &progress.ChestProgress)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Progress{}, ErrNotFound
+	}
+	if err != nil {
+		return Progress{}, fmt.Errorf("accounts: submit level: %w", err)
+	}
+	return progress, nil
+}
+
+// SubmitEndless records an endless score under an idempotency key. Replaying the
+// same key is a no-op; reusing it for a different score is a conflict.
+func (s *Store) SubmitEndless(ctx context.Context, accountID string, score int, keyHash [32]byte) (Progress, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Progress{}, fmt.Errorf("accounts: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+
+	var recordedScore int
+	err = tx.QueryRow(ctx,
+		`SELECT (response->>'score')::int FROM idempotency_receipts
+		WHERE account_id = $1 AND scope = 'stats/endless' AND key_hash = $2`,
+		accountID, keyHash[:]).Scan(&recordedScore)
+	if err == nil {
+		if recordedScore != score {
+			return Progress{}, ErrIdempotencyConflict
+		}
+		return s.Progress(ctx, accountID)
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return Progress{}, fmt.Errorf("accounts: endless receipt: %w", err)
+	}
+
+	var progress Progress
+	err = tx.QueryRow(ctx,
+		`UPDATE progress SET endless_best = GREATEST(endless_best, $2), updated_at = now()
+		WHERE account_id = $1
+		RETURNING cleared_level, endless_best, slot_machine_level, player_rank, chest_progress`,
+		accountID, score).
+		Scan(&progress.ClearedLevel, &progress.EndlessBest, &progress.SlotMachineLevel,
+			&progress.PlayerRank, &progress.ChestProgress)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Progress{}, ErrNotFound
+	}
+	if err != nil {
+		return Progress{}, fmt.Errorf("accounts: submit endless: %w", err)
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO idempotency_receipts (account_id, scope, key_hash, response)
+		VALUES ($1, 'stats/endless', $2, jsonb_build_object('score', $3::int))`,
+		accountID, keyHash[:], score); err != nil {
+		return Progress{}, fmt.Errorf("accounts: endless receipt insert: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Progress{}, fmt.Errorf("accounts: commit: %w", err)
+	}
+	return progress, nil
+}
+
+// SubmitSlot records a slot machine level; it only ever moves forward.
+func (s *Store) SubmitSlot(ctx context.Context, accountID string, level int) (Progress, error) {
+	var progress Progress
+	err := s.pool.QueryRow(ctx,
+		`UPDATE progress SET slot_machine_level = GREATEST(slot_machine_level, $2), updated_at = now()
+		WHERE account_id = $1
+		RETURNING cleared_level, endless_best, slot_machine_level, player_rank, chest_progress`,
+		accountID, level).
+		Scan(&progress.ClearedLevel, &progress.EndlessBest, &progress.SlotMachineLevel,
+			&progress.PlayerRank, &progress.ChestProgress)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Progress{}, ErrNotFound
+	}
+	if err != nil {
+		return Progress{}, fmt.Errorf("accounts: submit slot: %w", err)
+	}
+	return progress, nil
 }
 
 func (s *Store) ByUsername(ctx context.Context, username string) (Account, error) {
