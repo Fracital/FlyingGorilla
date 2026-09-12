@@ -150,8 +150,10 @@ func (s *Store) Settle(ctx context.Context, runID, state, reason string, reward 
 		_, err = tx.Exec(ctx, `
 			UPDATE progress
 			SET cleared_level = greatest(cleared_level, $2),
-			    gold = gold + $3,
-			    diamond = diamond + $4,
+			    banana_base = (fg_bignum_add(banana_base, banana_k_power, $3)).base,
+			    banana_k_power = (fg_bignum_add(banana_base, banana_k_power, $3)).k_power,
+			    diamond_base = (fg_bignum_add(diamond_base, diamond_k_power, $4)).base,
+			    diamond_k_power = (fg_bignum_add(diamond_base, diamond_k_power, $4)).k_power,
 			    updated_at = now()
 			WHERE account_id = $1`, accountID, reward.Level, reward.Bananas, reward.Diamonds)
 		if err != nil {

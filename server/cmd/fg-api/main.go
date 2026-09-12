@@ -19,6 +19,8 @@ import (
 	"fg-api/internal/auth"
 	rediscache "fg-api/internal/cache/redis"
 	"fg-api/internal/gorillaeye"
+	"fg-api/internal/inventory"
+	lootstore "fg-api/internal/loot"
 	"fg-api/internal/pg"
 	"fg-api/internal/runs"
 	"fg-api/internal/sim"
@@ -157,6 +159,8 @@ func run() error {
 
 	authService := &api.AuthService{
 		Accounts:    accounts.NewStore(pool),
+		Inventory:   inventory.NewStore(pool),
+		Loot:        lootstore.NewStore(pool),
 		Tokens:      auth.NewTokens(tokenConfig, time.Now),
 		Revocations: cache,
 		Argon2:      argon2Params,

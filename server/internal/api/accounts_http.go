@@ -10,6 +10,8 @@ import (
 
 	"fg-api/internal/accounts"
 	"fg-api/internal/auth"
+	"fg-api/internal/inventory"
+	"fg-api/internal/loot"
 )
 
 // Revocations is the denylist that makes stateless access tokens revocable.
@@ -21,6 +23,8 @@ type Revocations interface {
 // AuthService serves the account and session routes.
 type AuthService struct {
 	Accounts    *accounts.Store
+	Inventory   *inventory.Store
+	Loot        *loot.Store
 	Tokens      *auth.Tokens
 	Revocations Revocations
 	Argon2      auth.Argon2Params
@@ -91,6 +95,27 @@ func passwordFault(err error) error {
 	return err
 }
 
+func inventoryFault(err error) error {
+	switch {
+	case errors.Is(err, inventory.ErrInvalidRequest):
+		return fault(400, "invalid_request", "instance_id and an idempotency_key of 8-128 characters are required")
+	case errors.Is(err, inventory.ErrItemNotOwned):
+		return fault(409, "item_not_owned", "You do not own an openable copy of that item")
+	case errors.Is(err, inventory.ErrKeyNotOwned):
+		return fault(409, "key_not_owned", "That container needs a key you own")
+	case errors.Is(err, inventory.ErrUnknownTable), errors.Is(err, loot.ErrUnknownContainer):
+		return fault(409, "not_a_container", "That item cannot be opened")
+	// Fail closed: the chest is still owned and can be opened once a revision is active.
+	case errors.Is(err, inventory.ErrRulesUnavailable), errors.Is(err, loot.ErrNoActiveRevision):
+		return fault(503, "loot_unavailable", "Chest opening is temporarily unavailable")
+	case errors.Is(err, inventory.ErrInventoryLimit):
+		return fault(409, "inventory_limit", "You already hold the maximum of that reward")
+	case errors.Is(err, inventory.ErrIdempotencyConflict):
+		return fault(409, "idempotency_conflict", "That idempotency key was already used with a different request")
+	}
+	return err
+}
+
 // issue mints an access token plus a brand-new refresh-token family.
 func (service *AuthService) issue(ctx context.Context, account accounts.Account, request *http.Request, ip string) (tokenPair, error) {
 	refresh, err := auth.NewRefreshToken()
@@ -150,6 +175,8 @@ func (service *AuthService) handles(path string) bool {
 		path == "/v2/stats/level" ||
 		path == "/v2/stats/endless" ||
 		path == "/v2/stats/slot" ||
+		path == "/v2/inventory" ||
+		path == "/v2/inventory/open" ||
 		path == "/v2/account" ||
 		strings.HasPrefix(path, "/v2/account/") ||
 		strings.HasPrefix(path, "/v2/auth/")
@@ -693,6 +720,53 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 			})
 		}
 		writeJSON(writer, 200, map[string]any{"sessions": views})
+
+	case "/v2/inventory":
+		if request.Method != http.MethodGet {
+			methodError(writer, "GET")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		items, err := service.Inventory.List(ctx, principal.AccountID)
+		if err != nil {
+			writeError(writer, inventoryFault(err))
+			return
+		}
+		writeJSON(writer, 200, map[string]any{"inventory": items})
+
+	case "/v2/inventory/open":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		var body inventory.OpenRequest
+		if err := decode(writer, request, &body, "instance_id", "key_instance_id", "idempotency_key"); err != nil {
+			writeError(writer, err)
+			return
+		}
+		var config *loot.Config
+		if service.Loot != nil {
+			config, err = service.Loot.Active(ctx)
+			if err != nil && !errors.Is(err, loot.ErrNoActiveRevision) {
+				writeError(writer, inventoryFault(err))
+				return
+			}
+		}
+		reply, err := service.Inventory.OpenContainer(ctx, principal.AccountID, body, config)
+		if err != nil {
+			writeError(writer, inventoryFault(err))
+			return
+		}
+		writeJSON(writer, 200, reply)
 
 	default:
 		sessionID, found := strings.CutPrefix(path, "/v2/account/sessions/")
