@@ -117,6 +117,17 @@ func inventoryFault(err error) error {
 }
 
 // issue mints an access token plus a brand-new refresh-token family.
+func earnedChest(chest *accounts.EarnedChest) *InventoryItem {
+	if chest == nil {
+		return nil
+	}
+	return &InventoryItem{
+		ItemID:        chest.ItemID,
+		InstanceID:    chest.InstanceID,
+		RemainingUses: chest.RemainingUses,
+	}
+}
+
 func (service *AuthService) issue(ctx context.Context, account accounts.Account, request *http.Request, ip string) (tokenPair, error) {
 	refresh, err := auth.NewRefreshToken()
 	if err != nil {
@@ -469,20 +480,24 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 			writeError(writer, storeFault(err))
 			return
 		}
-		progress, err := service.Accounts.SubmitLevel(ctx, principal.AccountID, body.Level)
+		submission, err := service.Accounts.SubmitLevel(ctx, principal.AccountID, body.Level)
 		if err != nil {
 			writeError(writer, storeFault(err))
 			return
 		}
-		writeJSON(writer, 200, MeReply{Player: Player{
-			ID:               account.ID,
-			DisplayName:      account.DisplayName,
-			ClearedLevel:     progress.ClearedLevel,
-			PlayerRank:       progress.PlayerRank,
-			EndlessBest:      progress.EndlessBest,
-			SlotMachineLevel: progress.SlotMachineLevel,
-			ChestProgress:    progress.ChestProgress,
-		}})
+		progress := submission.Progress
+		writeJSON(writer, 200, StatReply{
+			Player: Player{
+				ID:               account.ID,
+				DisplayName:      account.DisplayName,
+				ClearedLevel:     progress.ClearedLevel,
+				PlayerRank:       progress.PlayerRank,
+				EndlessBest:      progress.EndlessBest,
+				SlotMachineLevel: progress.SlotMachineLevel,
+				ChestProgress:    progress.ChestProgress,
+			},
+			EarnedChest: earnedChest(submission.EarnedChest),
+		})
 
 	case "/v2/stats/endless":
 		if request.Method != http.MethodPost {
@@ -515,20 +530,24 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 			writeError(writer, storeFault(err))
 			return
 		}
-		progress, err := service.Accounts.SubmitEndless(ctx, principal.AccountID, body.Score, sha256.Sum256([]byte(body.IdempotencyKey)))
+		submission, err := service.Accounts.SubmitEndless(ctx, principal.AccountID, body.Score, sha256.Sum256([]byte(body.IdempotencyKey)))
 		if err != nil {
 			writeError(writer, storeFault(err))
 			return
 		}
-		writeJSON(writer, 200, MeReply{Player: Player{
-			ID:               account.ID,
-			DisplayName:      account.DisplayName,
-			ClearedLevel:     progress.ClearedLevel,
-			PlayerRank:       progress.PlayerRank,
-			EndlessBest:      progress.EndlessBest,
-			SlotMachineLevel: progress.SlotMachineLevel,
-			ChestProgress:    progress.ChestProgress,
-		}})
+		progress := submission.Progress
+		writeJSON(writer, 200, StatReply{
+			Player: Player{
+				ID:               account.ID,
+				DisplayName:      account.DisplayName,
+				ClearedLevel:     progress.ClearedLevel,
+				PlayerRank:       progress.PlayerRank,
+				EndlessBest:      progress.EndlessBest,
+				SlotMachineLevel: progress.SlotMachineLevel,
+				ChestProgress:    progress.ChestProgress,
+			},
+			EarnedChest: earnedChest(submission.EarnedChest),
+		})
 
 	case "/v2/stats/slot":
 		if request.Method != http.MethodPost {

@@ -4,6 +4,8 @@ package accounts
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -136,8 +138,17 @@ func (s *Store) ByID(ctx context.Context, accountID string) (Account, error) {
 }
 
 func (s *Store) Progress(ctx context.Context, accountID string) (Progress, error) {
+	return progressWithin(ctx, s.pool, accountID)
+}
+
+// rowQuerier lets progress be read from either the pool or an open transaction.
+type rowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+func progressWithin(ctx context.Context, q rowQuerier, accountID string) (Progress, error) {
 	var progress Progress
-	err := s.pool.QueryRow(ctx,
+	err := q.QueryRow(ctx,
 		`SELECT cleared_level, endless_best, slot_machine_level, player_rank, chest_progress
 		FROM progress WHERE account_id = $1`, accountID).
 		Scan(&progress.ClearedLevel, &progress.EndlessBest, &progress.SlotMachineLevel,
@@ -151,32 +162,129 @@ func (s *Store) Progress(ctx context.Context, accountID string) (Progress, error
 	return progress, nil
 }
 
-// SubmitLevel records a cleared level. Progress only ever moves forward, so a
-// replayed or out-of-order submission cannot lower it.
-func (s *Store) SubmitLevel(ctx context.Context, accountID string, level int) (Progress, error) {
-	var progress Progress
-	err := s.pool.QueryRow(ctx,
-		`UPDATE progress SET cleared_level = GREATEST(cleared_level, $2), updated_at = now()
+// A chest is earned every fifth accepted submission, matching the legacy
+// bbolt payout rate.
+const chestCompletionThreshold = 5
+
+const grantedChestItemID = "chest_0"
+
+type EarnedChest struct {
+	ItemID        string
+	InstanceID    string
+	RemainingUses int
+}
+
+type Submission struct {
+	Progress    Progress
+	EarnedChest *EarnedChest
+}
+
+func newInstanceID() (string, error) {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", fmt.Errorf("accounts: instance id: %w", err)
+	}
+	return hex.EncodeToString(raw[:]), nil
+}
+
+// creditChest advances chest progress for one newly accepted submission and
+// grants a chest on the fifth. The modulo keeps the stored counter inside the
+// column's 0..4 check constraint without a separate reset.
+func creditChest(ctx context.Context, tx pgx.Tx, accountID string) (*EarnedChest, int, error) {
+	var counter int
+	if err := tx.QueryRow(ctx,
+		`UPDATE progress SET chest_progress = (chest_progress + 1) % $2, updated_at = now()
 		WHERE account_id = $1
-		RETURNING cleared_level, endless_best, slot_machine_level, player_rank, chest_progress`,
-		accountID, level).
-		Scan(&progress.ClearedLevel, &progress.EndlessBest, &progress.SlotMachineLevel,
-			&progress.PlayerRank, &progress.ChestProgress)
+		RETURNING chest_progress`,
+		accountID, chestCompletionThreshold).Scan(&counter); err != nil {
+		return nil, 0, fmt.Errorf("accounts: credit chest: %w", err)
+	}
+	if counter != 0 {
+		return nil, counter, nil
+	}
+
+	chest := EarnedChest{ItemID: grantedChestItemID}
+	err := tx.QueryRow(ctx,
+		`SELECT instance_id, remaining_uses FROM inventory_items
+		WHERE account_id = $1 AND item_id = $2 ORDER BY instance_id LIMIT 1 FOR UPDATE`,
+		accountID, grantedChestItemID).Scan(&chest.InstanceID, &chest.RemainingUses)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		instance, idErr := newInstanceID()
+		if idErr != nil {
+			return nil, 0, idErr
+		}
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO inventory_items (account_id, instance_id, item_id, remaining_uses)
+			VALUES ($1, $2, $3, 1)`, accountID, instance, grantedChestItemID); err != nil {
+			return nil, 0, fmt.Errorf("accounts: grant chest: %w", err)
+		}
+		chest.InstanceID, chest.RemainingUses = instance, 1
+	case err != nil:
+		return nil, 0, fmt.Errorf("accounts: find chest stack: %w", err)
+	default:
+		if err := tx.QueryRow(ctx,
+			`UPDATE inventory_items SET remaining_uses = remaining_uses + 1
+			WHERE account_id = $1 AND instance_id = $2
+			RETURNING remaining_uses`,
+			accountID, chest.InstanceID).Scan(&chest.RemainingUses); err != nil {
+			return nil, 0, fmt.Errorf("accounts: stack chest: %w", err)
+		}
+	}
+	return &chest, 0, nil
+}
+
+// SubmitLevel records a cleared level. Progress only ever moves forward, so a
+// replayed or out-of-order submission cannot lower it, and only a submission
+// that actually advances the record earns chest credit.
+func (s *Store) SubmitLevel(ctx context.Context, accountID string, level int) (Submission, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Submission{}, fmt.Errorf("accounts: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+
+	var current int
+	err = tx.QueryRow(ctx,
+		`SELECT cleared_level FROM progress WHERE account_id = $1 FOR UPDATE`,
+		accountID).Scan(&current)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Progress{}, ErrNotFound
+		return Submission{}, ErrNotFound
 	}
 	if err != nil {
-		return Progress{}, fmt.Errorf("accounts: submit level: %w", err)
+		return Submission{}, fmt.Errorf("accounts: lock progress: %w", err)
 	}
-	return progress, nil
+
+	var submission Submission
+	if level > current {
+		if _, err := tx.Exec(ctx,
+			`UPDATE progress SET cleared_level = $2, updated_at = now() WHERE account_id = $1`,
+			accountID, level); err != nil {
+			return Submission{}, fmt.Errorf("accounts: submit level: %w", err)
+		}
+		chest, _, err := creditChest(ctx, tx, accountID)
+		if err != nil {
+			return Submission{}, err
+		}
+		submission.EarnedChest = chest
+	}
+
+	submission.Progress, err = progressWithin(ctx, tx, accountID)
+	if err != nil {
+		return Submission{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Submission{}, fmt.Errorf("accounts: commit: %w", err)
+	}
+	return submission, nil
 }
 
 // SubmitEndless records an endless score under an idempotency key. Replaying the
 // same key is a no-op; reusing it for a different score is a conflict.
-func (s *Store) SubmitEndless(ctx context.Context, accountID string, score int, keyHash [32]byte) (Progress, error) {
+func (s *Store) SubmitEndless(ctx context.Context, accountID string, score int, keyHash [32]byte) (Submission, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return Progress{}, fmt.Errorf("accounts: begin: %w", err)
+		return Submission{}, fmt.Errorf("accounts: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 
@@ -187,38 +295,58 @@ func (s *Store) SubmitEndless(ctx context.Context, accountID string, score int, 
 		accountID, keyHash[:]).Scan(&recordedScore)
 	if err == nil {
 		if recordedScore != score {
-			return Progress{}, ErrIdempotencyConflict
+			return Submission{}, ErrIdempotencyConflict
 		}
-		return s.Progress(ctx, accountID)
+		progress, err := s.Progress(ctx, accountID)
+		if err != nil {
+			return Submission{}, err
+		}
+		return Submission{Progress: progress}, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return Progress{}, fmt.Errorf("accounts: endless receipt: %w", err)
+		return Submission{}, fmt.Errorf("accounts: endless receipt: %w", err)
 	}
 
-	var progress Progress
+	var current int
 	err = tx.QueryRow(ctx,
-		`UPDATE progress SET endless_best = GREATEST(endless_best, $2), updated_at = now()
-		WHERE account_id = $1
-		RETURNING cleared_level, endless_best, slot_machine_level, player_rank, chest_progress`,
-		accountID, score).
-		Scan(&progress.ClearedLevel, &progress.EndlessBest, &progress.SlotMachineLevel,
-			&progress.PlayerRank, &progress.ChestProgress)
+		`SELECT endless_best FROM progress WHERE account_id = $1 FOR UPDATE`,
+		accountID).Scan(&current)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Progress{}, ErrNotFound
+		return Submission{}, ErrNotFound
 	}
 	if err != nil {
-		return Progress{}, fmt.Errorf("accounts: submit endless: %w", err)
+		return Submission{}, fmt.Errorf("accounts: lock progress: %w", err)
 	}
+
+	var submission Submission
+	if score > current {
+		if _, err := tx.Exec(ctx,
+			`UPDATE progress SET endless_best = $2, updated_at = now() WHERE account_id = $1`,
+			accountID, score); err != nil {
+			return Submission{}, fmt.Errorf("accounts: submit endless: %w", err)
+		}
+		chest, _, err := creditChest(ctx, tx, accountID)
+		if err != nil {
+			return Submission{}, err
+		}
+		submission.EarnedChest = chest
+	}
+
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO idempotency_receipts (account_id, scope, key_hash, response)
 		VALUES ($1, 'stats/endless', $2, jsonb_build_object('score', $3::int))`,
 		accountID, keyHash[:], score); err != nil {
-		return Progress{}, fmt.Errorf("accounts: endless receipt insert: %w", err)
+		return Submission{}, fmt.Errorf("accounts: endless receipt insert: %w", err)
+	}
+
+	submission.Progress, err = progressWithin(ctx, tx, accountID)
+	if err != nil {
+		return Submission{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return Progress{}, fmt.Errorf("accounts: commit: %w", err)
+		return Submission{}, fmt.Errorf("accounts: commit: %w", err)
 	}
-	return progress, nil
+	return submission, nil
 }
 
 // SubmitSlot records a slot machine level; it only ever moves forward.
