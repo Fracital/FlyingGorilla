@@ -50,10 +50,15 @@ public class UpgradePopup : UIView
 		{
 			return;
 		}
-		int oldLevel = targetData.Level;
-		// v3.10 passes isPayCost: false, so the candy cost is never charged.
-		bool isSuccess = targetData.TryLevelUp(false, false);
-		upgradeManager.ShowResult(isSuccess, oldLevel, targetData.Level);
+		RankedApi.Instance.UpgradeSkin(targetData.Id, delegate(RankedApi.SkinUpgradeResponse reply, string failure)
+		{
+			if (failure != null || reply == null)
+			{
+				PopupUI.ShowToast(failure ?? "Communication error.");
+				return;
+			}
+			upgradeManager.ShowResult(reply.success, reply.old_level, reply.new_level);
+		});
 	}
 
 	private void SetUpgradePopup()

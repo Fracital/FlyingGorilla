@@ -1,5 +1,10 @@
 package api
 
+import (
+	"fg-api/internal/economy"
+	"fg-api/internal/skins"
+)
+
 type Player struct {
 	ID               string `json:"id"`
 	DisplayName      string `json:"display_name"`
@@ -16,7 +21,9 @@ type StatReply struct {
 }
 
 type MeReply struct {
-	Player Player `json:"player"`
+	Player Player          `json:"player"`
+	Wallet *economy.Wallet `json:"wallet,omitempty"`
+	Skins  *skins.State    `json:"skins,omitempty"`
 }
 
 type RegistrationReply struct {

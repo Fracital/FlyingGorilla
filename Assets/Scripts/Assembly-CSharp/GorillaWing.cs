@@ -99,4 +99,23 @@ public class GorillaWing : MonoBehaviour
 		// v3.10 quirk: saves through the static Instance instead of this.
 		Instance.SaveHavingData();
 	}
+
+	public static void ApplyAuthoritative(RankedApi.SkinItem[] items, int selectedWingId)
+	{
+		int length = Instance != null && Instance.gorillaWingAsset != null ? Instance.gorillaWingAsset.wingAssets.Length : 23;
+		bool[] previous = IsHavingWings;
+		IsHavingWings = new bool[length];
+		if (items != null)
+		{
+			foreach (RankedApi.SkinItem item in items)
+			{
+				if (item == null || item.kind != "wing" || item.item_id < 0 || item.item_id >= length || item.level <= 0) continue;
+				IsHavingWings[item.item_id] = true;
+				if (previous != null && item.item_id < previous.Length && !previous[item.item_id]) OnGetNewWing.Invoke(item.item_id);
+			}
+		}
+		_currentWing = selectedWingId >= 0 && selectedWingId < length && IsHavingWings[selectedWingId] ? selectedWingId : 0;
+		PlayerPrefs.SetInt("CurrentWing", _currentWing);
+		if (Instance != null) Instance.SaveHavingData();
+	}
 }

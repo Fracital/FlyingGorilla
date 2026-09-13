@@ -18,13 +18,16 @@ import (
 	"fg-api/internal/api"
 	"fg-api/internal/auth"
 	rediscache "fg-api/internal/cache/redis"
+	"fg-api/internal/economy"
 	"fg-api/internal/gorillaeye"
 	"fg-api/internal/inventory"
 	lootstore "fg-api/internal/loot"
 	"fg-api/internal/pg"
 	"fg-api/internal/runs"
 	"fg-api/internal/sim"
-	"fg-api/migrations"
+	"fg-api/internal/skins"
+	"fg-api/internal/slot"
+	"fg-api/schema"
 )
 
 func env(name, fallback string) string {
@@ -136,13 +139,13 @@ func run() error {
 		return errors.New("database initialization failed")
 	}
 	defer pool.Close()
-	applied, err := pg.Migrate(boot, pool, migrations.FS)
+	created, err := pg.EnsureSchema(boot, pool, schema.FS)
 	if err != nil {
 		log.Print(err)
-		return errors.New("database migration failed")
+		return errors.New("database schema initialization failed")
 	}
-	if applied > 0 {
-		log.Printf("fg-api applied %d migration(s)", applied)
+	if created {
+		log.Print("fg-api created database schema")
 	}
 
 	cache, err := rediscache.Connect(boot, redisConfig)
@@ -159,8 +162,11 @@ func run() error {
 
 	authService := &api.AuthService{
 		Accounts:    accounts.NewStore(pool),
+		Economy:     economy.NewStore(pool),
 		Inventory:   inventory.NewStore(pool),
 		Loot:        lootstore.NewStore(pool),
+		Skins:       skins.NewStore(pool),
+		Slot:        slot.NewStore(pool),
 		Tokens:      auth.NewTokens(tokenConfig, time.Now),
 		Revocations: cache,
 		Argon2:      argon2Params,

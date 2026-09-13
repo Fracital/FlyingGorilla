@@ -1,4 +1,4 @@
--- Fresh start: the bbolt registration-key database is abandoned, not migrated.
+-- Canonical Flying Gorilla server schema.
 
 CREATE EXTENSION IF NOT EXISTS citext;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
@@ -55,9 +55,17 @@ CREATE TABLE progress (
 	slot_machine_level integer NOT NULL DEFAULT 0 CHECK (slot_machine_level BETWEEN 0 AND 1000000),
 	player_rank        integer NOT NULL DEFAULT 0 CHECK (player_rank BETWEEN 0 AND 1000),
 	chest_progress     integer NOT NULL DEFAULT 0 CHECK (chest_progress BETWEEN 0 AND 4),
-	gold               numeric(40, 4) NOT NULL DEFAULT 0 CHECK (gold >= 0),
-	diamond            numeric(40, 4) NOT NULL DEFAULT 0 CHECK (diamond >= 0),
-	banana_value       numeric(40, 4) NOT NULL DEFAULT 1 CHECK (banana_value >= 0),
+	gold_base          double precision NOT NULL DEFAULT 101 CHECK (gold_base >= 0),
+	gold_k_power       bigint NOT NULL DEFAULT 0 CHECK (gold_k_power >= 0),
+	diamond_base       double precision NOT NULL DEFAULT 5 CHECK (diamond_base >= 0),
+	diamond_k_power    bigint NOT NULL DEFAULT 0 CHECK (diamond_k_power >= 0),
+	banana_base        double precision NOT NULL DEFAULT 1 CHECK (banana_base >= 0),
+	banana_k_power     bigint NOT NULL DEFAULT 0 CHECK (banana_k_power >= 0),
+	lottery_machine_level integer NOT NULL DEFAULT 0 CHECK (lottery_machine_level BETWEEN 0 AND 1000000),
+	banana_rush_percent double precision NOT NULL DEFAULT 0 CHECK (banana_rush_percent BETWEEN 0 AND 100),
+	selected_skin_id  integer NOT NULL DEFAULT 0,
+	selected_wing_id  integer NOT NULL DEFAULT 0,
+	slot_jackpot_remaining integer NOT NULL DEFAULT 0 CHECK (slot_jackpot_remaining BETWEEN 0 AND 7),
 	updated_at         timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX progress_level_board_idx ON progress (cleared_level DESC, account_id) WHERE cleared_level > 0;
@@ -77,7 +85,6 @@ CREATE TABLE inventory_items (
 );
 CREATE INDEX inventory_items_item_idx ON inventory_items (account_id, item_id);
 
--- Replaces the receipt maps that grew without bound inside the bbolt player blob.
 CREATE TABLE idempotency_receipts (
 	account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
 	scope      text NOT NULL,

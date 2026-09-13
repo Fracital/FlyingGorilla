@@ -31,6 +31,28 @@ public class GorillaSkinDataController
 		gorillaData.GetGorilla();
 	}
 
+	public void ApplyAuthoritative(RankedApi.SkinItem[] items)
+	{
+		var previouslyOwned = new HashSet<int>();
+		foreach (GorillaData data in gorillaDataList)
+			if (data.Level > 0) previouslyOwned.Add(data.Id);
+		HavingSkinCount = 0;
+		foreach (GorillaData data in gorillaDataList) data.SetAuthoritative(0, 0);
+		if (items != null)
+		{
+			foreach (RankedApi.SkinItem item in items)
+			{
+				if (item == null || item.kind != "gorilla") continue;
+				GorillaData data = FindDataById(item.item_id);
+				if (data == null) continue;
+				data.SetAuthoritative(item.level, item.candy);
+				if (item.level > 0 && !previouslyOwned.Contains(item.item_id)) GorillaSkinManager.onGetNewGorilla.Invoke(item.item_id);
+			}
+		}
+		foreach (GorillaData data in gorillaDataList)
+			if (data.Level > 0) HavingSkinCount++;
+	}
+
 	private void LoadSaveData(GorillaSkinAssets skinAssets)
 	{
 		gorillaDataList = new List<GorillaData>();

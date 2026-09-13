@@ -24,7 +24,10 @@ public class WingSelectManager : SkinScrollManager
 			ShowRarityEffect(0);
 			if (GorillaWing.IsHavingWings[select])
 			{
-				GorillaWing.ChangeUsingWing(select);
+				RankedApi.Instance.SelectSkin("wing", select, failure =>
+				{
+					if (failure != null) PopupUI.ShowToast(failure);
+				});
 			}
 			GorillaSkinSelectView.Instance.SetGorillaSkinSelectUiToWing();
 		});

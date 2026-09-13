@@ -23,6 +23,7 @@ public sealed partial class RankedApi
 	[Serializable] private sealed class PasswordRequest { public string current_password; public string new_password; }
 	[Serializable] private sealed class RefreshRequest { public string refresh_token; }
 	[Serializable] private sealed class RunStartRequest { public string mode; public int level; }
+	[Serializable] private sealed class SkinSelectRequest { public string kind; public int item_id; }
 
 	[Serializable] public sealed class TokenPair
 	{
@@ -267,12 +268,145 @@ public sealed partial class RankedApi
 		yield return AccountRequest("GET", "/me", null, true, text => payload = text);
 		if (error != null) yield break;
 		Response reply = ParseResponse(payload);
-		if (reply?.player == null) { error = "Invalid player response"; yield break; }
+		if (reply?.player == null || reply.wallet == null || reply.skins == null) { error = "Invalid progress response"; yield break; }
 		CurrentPlayer = reply.player;
 		Inventory.PlayerRank = reply.player.player_rank;
+		ApplyWallet(reply.wallet);
+		ApplySkins(reply.skins);
 		saved.server_cleared_level = reply.player.cleared_level;
 		Save();
 		NotifyAccountChanged();
+	}
+
+	private static void ApplyWallet(Wallet wallet)
+	{
+		if (wallet?.gold == null || wallet.diamond == null || wallet.banana == null) return;
+		Inventory.Gold.SetAuthoritative(new GR_InfiniCoin.InfiniCoin(wallet.gold.@base, wallet.gold.k_power));
+		Inventory.Diamond.SetAuthoritative(new GR_InfiniCoin.InfiniCoin(wallet.diamond.@base, wallet.diamond.k_power));
+		Inventory.BananaValue.SetAuthoritative(new GR_InfiniCoin.InfiniCoin(wallet.banana.@base, wallet.banana.k_power));
+	}
+
+	private static void ApplySkins(SkinState state)
+	{
+		if (state?.owned == null) return;
+		GorillaSkinDataController.Instance.ApplyAuthoritative(state.owned);
+		GorillaWing.ApplyAuthoritative(state.owned, state.selected_wing_id);
+		if (GorillaSkinManager.CheckHaving(state.selected_skin_id)) GorillaSkinManager.ChangeSelectedCharacter(state.selected_skin_id);
+	}
+
+	public void SelectSkin(string kind, int itemId, Action<string> callback)
+	{
+		Enqueue(SelectSkinJob(kind, itemId, callback), callback);
+	}
+
+	private IEnumerator SelectSkinJob(string kind, int itemId, Action<string> callback)
+	{
+		yield return EnsureAccountJob();
+		string payload = null;
+		if (error == null) yield return AccountRequest("POST", "/skins/select", new SkinSelectRequest { kind = kind, item_id = itemId }, true, text => payload = text);
+		if (error == null)
+		{
+			Response reply = ParseResponse(payload);
+			if (reply?.skins?.owned == null) error = "Invalid skin selection response";
+			else ApplySkins(reply.skins);
+		}
+		callback?.Invoke(error);
+	}
+
+	public void UpgradeSkin(int itemId, Action<SkinUpgradeResponse, string> callback)
+	{
+		Enqueue(UpgradeSkinJob(itemId, callback), failure => callback(null, failure));
+	}
+
+	private IEnumerator UpgradeSkinJob(int itemId, Action<SkinUpgradeResponse, string> callback)
+	{
+		yield return EnsureAccountJob();
+		if (error != null) { callback(null, error); yield break; }
+		if (saved.pending_skin_upgrade != null) itemId = saved.pending_skin_upgrade.item_id;
+		else
+		{
+			saved.pending_skin_upgrade = new SkinUpgradeRequest { item_id = itemId, idempotency_key = Secret() };
+			Save();
+		}
+		string payload = null;
+		yield return AccountRequest("POST", "/skins/upgrade", saved.pending_skin_upgrade, true, text => payload = text);
+		SkinUpgradeResponse reply = null;
+		try { reply = JsonUtility.FromJson<SkinUpgradeResponse>(payload); }
+		catch (Exception) { reply = null; }
+		if (error == null && (reply?.skins?.owned == null || reply.old_level < 1 || reply.new_level < 1)) error = "Invalid skin upgrade response";
+		if (error == null || (reply?.error != null && (status == 400 || status == 403 || status == 404 || status == 409 || status == 410)))
+		{
+			saved.pending_skin_upgrade = null;
+			Save();
+		}
+		if (error == null) ApplySkins(reply.skins);
+		callback(error == null ? reply : null, error);
+	}
+
+	public void DrawGatcha(int count, Action<GatchaResponse, string> callback)
+	{
+		Enqueue(DrawGatchaJob(count, callback), failure => callback(null, failure));
+	}
+
+	private IEnumerator DrawGatchaJob(int count, Action<GatchaResponse, string> callback)
+	{
+		yield return EnsureAccountJob();
+		if (error != null) { callback(null, error); yield break; }
+		if (count < 1 || count > 10) { callback(null, "Invalid draw count"); yield break; }
+		if (saved.pending_gatcha != null) count = saved.pending_gatcha.count;
+		if (saved.pending_gatcha == null)
+		{
+			saved.pending_gatcha = new GatchaRequest { count = count, idempotency_key = Secret() };
+			Save();
+		}
+		string payload = null;
+		yield return AccountRequest("POST", "/gatcha/draw", saved.pending_gatcha, true, text => payload = text);
+		GatchaResponse reply = null;
+		try { reply = JsonUtility.FromJson<GatchaResponse>(payload); }
+		catch (Exception) { reply = null; }
+		if (error == null && (reply?.results == null || reply.results.Length != count || reply.wallet == null || reply.skins?.owned == null)) error = "Invalid gatcha response";
+		if (error == null || (reply?.error != null && (status == 400 || status == 403 || status == 404 || status == 409 || status == 410)))
+		{
+			saved.pending_gatcha = null;
+			Save();
+		}
+		if (error == null)
+		{
+			ApplyWallet(reply.wallet);
+			ApplySkins(reply.skins);
+		}
+		callback(error == null ? reply : null, error);
+	}
+
+	public void SpinSlot(int grade, Action<SlotSpinResponse, string> callback)
+	{
+		Enqueue(SpinSlotJob(grade, callback), failure => callback(null, failure));
+	}
+
+	private IEnumerator SpinSlotJob(int grade, Action<SlotSpinResponse, string> callback)
+	{
+		yield return EnsureAccountJob();
+		if (error != null) { callback(null, error); yield break; }
+		if (grade < 0 || grade > 100) { callback(null, "Invalid slot grade"); yield break; }
+		if (saved.pending_slot_spin != null) grade = saved.pending_slot_spin.grade;
+		else
+		{
+			saved.pending_slot_spin = new SlotSpinRequest { grade = grade, idempotency_key = Secret() };
+			Save();
+		}
+		string payload = null;
+		yield return AccountRequest("POST", "/slot/spin", saved.pending_slot_spin, true, text => payload = text);
+		SlotSpinResponse reply = null;
+		try { reply = JsonUtility.FromJson<SlotSpinResponse>(payload); }
+		catch (Exception) { reply = null; }
+		if (error == null && (reply?.reels == null || reply.reels.Length != 3 || reply.wallet == null)) error = "Invalid slot response";
+		if (error == null || (reply?.error != null && (status == 400 || status == 403 || status == 404 || status == 409 || status == 410)))
+		{
+			saved.pending_slot_spin = null;
+			Save();
+		}
+		if (error == null) ApplyWallet(reply.wallet);
+		callback(error == null ? reply : null, error);
 	}
 
 	// The legacy /stats/level writes to bbolt, which /me2 never reads, so clears

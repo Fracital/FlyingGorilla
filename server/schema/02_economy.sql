@@ -1,6 +1,5 @@
--- Loot tables move out of the file-backed FG_LOOT_CONFIG so a revision can be
--- installed without a restart, and so draws commit in the same transaction as
--- the inventory they grant.
+-- Loot revisions allow a complete reward configuration to become active
+-- atomically with the inventory transaction that consumes it.
 
 CREATE TABLE loot_revisions (
 	revision   text PRIMARY KEY,
@@ -43,27 +42,7 @@ CREATE TABLE loot_active (
 	CONSTRAINT loot_active_single_row CHECK (pin)
 );
 
--- InfiniCoin is a base+kPower bignum whose base is a lossy float in the client.
--- Storing the two parts separately round-trips exactly; a single numeric would
--- drift at the magnitudes idle-game balances reach.
-ALTER TABLE progress
-	ADD COLUMN gold_base double precision NOT NULL DEFAULT 0,
-	ADD COLUMN gold_k_power bigint NOT NULL DEFAULT 0 CHECK (gold_k_power >= 0),
-	ADD COLUMN diamond_base double precision NOT NULL DEFAULT 5,
-	ADD COLUMN diamond_k_power bigint NOT NULL DEFAULT 0 CHECK (diamond_k_power >= 0),
-	ADD COLUMN banana_base double precision NOT NULL DEFAULT 1,
-	ADD COLUMN banana_k_power bigint NOT NULL DEFAULT 0 CHECK (banana_k_power >= 0),
-	ADD COLUMN lottery_machine_level integer NOT NULL DEFAULT 0 CHECK (lottery_machine_level BETWEEN 0 AND 1000000),
-	ADD COLUMN banana_rush_percent double precision NOT NULL DEFAULT 0
-		CHECK (banana_rush_percent >= 0 AND banana_rush_percent <= 100);
-
--- The unused numeric currency columns from 0001 are superseded by the split
--- representation above and were never written to.
-ALTER TABLE progress
-	DROP COLUMN gold,
-	DROP COLUMN diamond,
-	DROP COLUMN banana_value;
-
+-- InfiniCoin is stored as base+kPower to round-trip the client representation.
 CREATE TYPE fg_bignum AS (base double precision, k_power bigint);
 
 -- Adds a plain amount to a base+k_power pair and renormalizes the base back

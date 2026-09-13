@@ -83,7 +83,10 @@ public class GorillaSkinSelectView : MonoBehaviour
 		int selectedCharacterId = SkinSelectManager.Instance.selectedCharacterId;
 		if (GorillaSkinManager.CheckHaving(selectedCharacterId))
 		{
-			GorillaSkinManager.ChangeSelectedCharacter(selectedCharacterId);
+			RankedApi.Instance.SelectSkin("gorilla", selectedCharacterId, failure =>
+			{
+				if (failure != null) PopupUI.ShowToast(failure);
+			});
 		}
 	}
 

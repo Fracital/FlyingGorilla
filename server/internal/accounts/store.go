@@ -109,8 +109,17 @@ func (s *Store) EnsureAnonymous(ctx context.Context, deviceDigest [32]byte, disp
 	if err != nil {
 		return Account{}, false, err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO progress (account_id) VALUES ($1)`, account.ID); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO progress (account_id, gold_base) VALUES ($1, 101)`, account.ID); err != nil {
 		return Account{}, false, fmt.Errorf("accounts: seed progress: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO skin_ownership (account_id, kind, item_id, level)
+		VALUES ($1, 'gorilla', 0, 1), ($1, 'wing', 0, 1)
+		ON CONFLICT (account_id, kind, item_id) DO NOTHING`, account.ID); err != nil {
+		return Account{}, false, fmt.Errorf("accounts: seed default skin: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO account_grants (account_id, grant_key)
+		VALUES ($1, 'title_start')`, account.ID); err != nil {
+		return Account{}, false, fmt.Errorf("accounts: seed title grant: %w", err)
 	}
 	_, err = tx.Exec(ctx,
 		`INSERT INTO device_credentials (account_id, credential_hash) VALUES ($1, $2)`,

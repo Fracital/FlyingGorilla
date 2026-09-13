@@ -256,14 +256,11 @@ func MaxTicks(config Config, level Level) int {
 	return int(math.Ceil(float64(distance/perTick)*1.25)) + config.TickRate
 }
 
-// Matches reports whether a client-reported state agrees with the server's.
-// Integers must match exactly; floats are compared with a tolerance that
-// absorbs float32 rounding but not gameplay divergence.
+// Matches reports whether a client-reported movement state agrees with the
+// server's. Collectible prefab RNG is not modeled yet, so pickup counters are
+// deliberately excluded and cannot contribute to a server reward.
 func Matches(server, client State, tolerance float32) bool {
 	if server.Tick != client.Tick || server.Alive != client.Alive || server.Cleared != client.Cleared {
-		return false
-	}
-	if server.Bananas != client.Bananas || server.Diamonds != client.Diamonds {
 		return false
 	}
 	return near(server.PosX, client.PosX, tolerance) &&

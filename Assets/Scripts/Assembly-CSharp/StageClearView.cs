@@ -24,6 +24,8 @@ public class StageClearView : UIView
 
 	public EarnMultiplier earnMultiplier;
 
+	private string levelTextTemplate;
+
 	private new void Awake()
 	{
 		GamePlayManager.OnLevelCleared.AddListener(delegate(int _)
@@ -53,6 +55,18 @@ public class StageClearView : UIView
 		{
 			bananaRushUi.gameObject.SetActive(true);
 			levelText.enabled = true;
+			if (levelText.text.Contains("{}") || levelText.text.Contains("{stageClearView.level}"))
+			{
+				levelTextTemplate = levelText.text;
+			}
+			if (string.IsNullOrEmpty(levelTextTemplate))
+			{
+				levelTextTemplate = "Level {}\nCompleted!";
+			}
+			string levelValue = level.ToString(System.Globalization.CultureInfo.InvariantCulture);
+			levelText.text = levelTextTemplate
+				.Replace("{stageClearView.level}", levelValue)
+				.Replace("{}", levelValue);
 			bananaRushCompleteText.enabled = false;
 		}
 		if (level == -1)

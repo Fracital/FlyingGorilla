@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"fg-api/internal/economy"
 	"fg-api/internal/loot"
 )
 
@@ -56,6 +57,16 @@ type OpenReply struct {
 	Inventory    []Item `json:"inventory"`
 	Source       string `json:"source"`
 	Revision     string `json:"revision"`
+}
+
+type ConsumeRequest struct {
+	InstanceID     string `json:"instance_id"`
+	IdempotencyKey string `json:"idempotency_key"`
+}
+
+type ConsumeReply struct {
+	Consumed Item           `json:"consumed"`
+	Wallet   economy.Wallet `json:"wallet"`
 }
 
 type Store struct {
@@ -116,6 +127,116 @@ func (s *Store) Grant(ctx context.Context, accountID, itemID string, quantity in
 		return Item{}, fmt.Errorf("inventory: commit: %w", err)
 	}
 	return item, nil
+}
+
+// Consume doubles the balance associated with a doubling card in the same
+// transaction that decrements its remaining use.
+func (s *Store) Consume(ctx context.Context, accountID string, request ConsumeRequest, wallet *economy.Store) (ConsumeReply, error) {
+	if !loot.ValidID(request.InstanceID) || !validKey(request.IdempotencyKey) || wallet == nil {
+		return ConsumeReply{}, ErrInvalidRequest
+	}
+	hash := sha256.Sum256([]byte(request.IdempotencyKey))
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ConsumeReply{}, fmt.Errorf("inventory: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	var stored []byte
+	err = tx.QueryRow(ctx, `SELECT response FROM idempotency_receipts
+		WHERE account_id = $1 AND scope = 'inventory/consume' AND key_hash = $2`, accountID, hash[:]).Scan(&stored)
+	if err == nil {
+		var identity struct {
+			InstanceID string       `json:"instance_id"`
+			Reply      ConsumeReply `json:"reply"`
+		}
+		if json.Unmarshal(stored, &identity) != nil {
+			return ConsumeReply{}, fmt.Errorf("inventory: decode consume receipt")
+		}
+		if identity.InstanceID != request.InstanceID {
+			return ConsumeReply{}, ErrIdempotencyConflict
+		}
+		return identity.Reply, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return ConsumeReply{}, fmt.Errorf("inventory: read consume receipt: %w", err)
+	}
+
+	var item Item
+	err = tx.QueryRow(ctx, `SELECT item_id, instance_id, remaining_uses FROM inventory_items
+		WHERE account_id = $1 AND instance_id = $2`, accountID, request.InstanceID).
+		Scan(&item.ItemID, &item.InstanceID, &item.RemainingUses)
+	if errors.Is(err, pgx.ErrNoRows) || item.RemainingUses < 1 {
+		return ConsumeReply{}, ErrItemNotOwned
+	}
+	if err != nil {
+		return ConsumeReply{}, fmt.Errorf("inventory: read consumable: %w", err)
+	}
+	currency := ""
+	switch item.ItemID {
+	case "gold_x2":
+		currency = "gold"
+	case "diamond_x2":
+		currency = "diamond"
+	default:
+		return ConsumeReply{}, ErrRulesUnavailable
+	}
+	walletSnapshot, err := economy.DoubleWithin(ctx, tx, accountID, currency)
+	if err != nil {
+		return ConsumeReply{}, err
+	}
+	// Another request using the same key may have committed while this request
+	// waited for the account progress row. Its receipt is authoritative; the
+	// enclosing rollback undoes the speculative wallet mutation below.
+	err = tx.QueryRow(ctx, `SELECT response FROM idempotency_receipts
+		WHERE account_id = $1 AND scope = 'inventory/consume' AND key_hash = $2`, accountID, hash[:]).Scan(&stored)
+	if err == nil {
+		var identity struct {
+			InstanceID string       `json:"instance_id"`
+			Reply      ConsumeReply `json:"reply"`
+		}
+		if json.Unmarshal(stored, &identity) != nil {
+			return ConsumeReply{}, fmt.Errorf("inventory: decode consume receipt")
+		}
+		if identity.InstanceID != request.InstanceID {
+			return ConsumeReply{}, ErrIdempotencyConflict
+		}
+		return identity.Reply, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return ConsumeReply{}, fmt.Errorf("inventory: reread consume receipt: %w", err)
+	}
+	// The wallet row is locked now, so take the item lock in the same order used
+	// by other account mutations and re-check its current ownership.
+	err = tx.QueryRow(ctx, `SELECT item_id, instance_id, remaining_uses FROM inventory_items
+		WHERE account_id = $1 AND instance_id = $2 FOR UPDATE`, accountID, request.InstanceID).
+		Scan(&item.ItemID, &item.InstanceID, &item.RemainingUses)
+	if errors.Is(err, pgx.ErrNoRows) || item.RemainingUses < 1 {
+		return ConsumeReply{}, ErrItemNotOwned
+	}
+	if err != nil {
+		return ConsumeReply{}, fmt.Errorf("inventory: lock consumable: %w", err)
+	}
+	item.RemainingUses--
+	if _, err := tx.Exec(ctx, `UPDATE inventory_items SET remaining_uses = $3
+		WHERE account_id = $1 AND instance_id = $2`, accountID, item.InstanceID, item.RemainingUses); err != nil {
+		return ConsumeReply{}, fmt.Errorf("inventory: consume item: %w", err)
+	}
+	reply := ConsumeReply{
+		Consumed: Item{ItemID: item.ItemID, InstanceID: item.InstanceID, RemainingUses: item.RemainingUses},
+		Wallet:   walletSnapshot,
+	}
+	receipt, _ := json.Marshal(map[string]any{
+		"instance_id": request.InstanceID,
+		"reply":       reply,
+	})
+	if _, err := tx.Exec(ctx, `INSERT INTO idempotency_receipts (account_id, scope, key_hash, response)
+		VALUES ($1, 'inventory/consume', $2, $3)`, accountID, hash[:], receipt); err != nil {
+		return ConsumeReply{}, fmt.Errorf("inventory: write consume receipt: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return ConsumeReply{}, fmt.Errorf("inventory: commit: %w", err)
+	}
+	return reply, nil
 }
 
 func grantWithin(ctx context.Context, tx pgx.Tx, accountID, itemID string, quantity int) (Item, error) {

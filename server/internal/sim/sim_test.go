@@ -310,8 +310,9 @@ func TestMatchesToleratesRoundingOnly(t *testing.T) {
 	}
 	client = server
 	client.Bananas = 5
-	if Matches(server, client, 1e-3) {
-		t.Fatal("accepted invented pickups")
+	client.Diamonds = 2
+	if !Matches(server, client, 1e-3) {
+		t.Fatal("rejected counters the server cannot model")
 	}
 	client = server
 	client.Cleared = true

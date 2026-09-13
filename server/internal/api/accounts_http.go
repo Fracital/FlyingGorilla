@@ -10,8 +10,11 @@ import (
 
 	"fg-api/internal/accounts"
 	"fg-api/internal/auth"
+	"fg-api/internal/economy"
 	"fg-api/internal/inventory"
 	"fg-api/internal/loot"
+	"fg-api/internal/skins"
+	"fg-api/internal/slot"
 )
 
 // Revocations is the denylist that makes stateless access tokens revocable.
@@ -23,8 +26,11 @@ type Revocations interface {
 // AuthService serves the account and session routes.
 type AuthService struct {
 	Accounts    *accounts.Store
+	Economy     *economy.Store
 	Inventory   *inventory.Store
 	Loot        *loot.Store
+	Skins       *skins.Store
+	Slot        *slot.Store
 	Tokens      *auth.Tokens
 	Revocations Revocations
 	Argon2      auth.Argon2Params
@@ -116,6 +122,60 @@ func inventoryFault(err error) error {
 	return err
 }
 
+func economyFault(err error) error {
+	switch {
+	case errors.Is(err, economy.ErrInvalidRequest):
+		return fault(400, "invalid_amount", "Currency amount must be positive and normalized")
+	case errors.Is(err, economy.ErrNotFound):
+		return fault(404, "account_not_found", "Account not found")
+	case errors.Is(err, economy.ErrInsufficientBalance):
+		return fault(409, "insufficient_balance", "You do not have enough currency")
+	case errors.Is(err, economy.ErrIdempotencyConflict):
+		return fault(409, "idempotency_conflict", "That idempotency key was already used with a different operation")
+	}
+	return err
+}
+
+func skinFault(err error) error {
+	switch {
+	case errors.Is(err, skins.ErrInvalidRequest):
+		return fault(400, "invalid_gatcha_request", "count must be 1-10 and idempotency_key must be 8-128 characters")
+	case errors.Is(err, skins.ErrNotFound):
+		return fault(404, "account_not_found", "Account not found")
+	case errors.Is(err, skins.ErrNotOwned):
+		return fault(409, "skin_not_owned", "That cosmetic is not owned")
+	case errors.Is(err, skins.ErrInsufficientCandy):
+		return fault(409, "insufficient_candy", "That gorilla does not have enough candy")
+	case errors.Is(err, skins.ErrMaxLevel):
+		return fault(409, "max_skin_level", "That gorilla is already at maximum level")
+	case errors.Is(err, skins.ErrCatalogUnavailable):
+		return fault(503, "skin_catalog_unavailable", "Skin draw catalog is unavailable")
+	case errors.Is(err, skins.ErrIdempotencyConflict):
+		return fault(409, "idempotency_conflict", "That idempotency key was already used with a different draw")
+	case errors.Is(err, economy.ErrInsufficientBalance):
+		return fault(409, "insufficient_balance", "You do not have enough diamonds")
+	case errors.Is(err, economy.ErrInvalidRequest):
+		return fault(400, "invalid_amount", "Gatcha cost is invalid")
+	}
+	return err
+}
+
+func slotFault(err error) error {
+	switch {
+	case errors.Is(err, slot.ErrInvalidRequest):
+		return fault(400, "invalid_slot_request", "grade must be 0-100 and idempotency_key must be 8-128 characters")
+	case errors.Is(err, slot.ErrNotFound):
+		return fault(404, "account_not_found", "Account not found")
+	case errors.Is(err, slot.ErrIdempotencyConflict):
+		return fault(409, "idempotency_conflict", "That idempotency key was already used with a different spin")
+	case errors.Is(err, economy.ErrInsufficientBalance):
+		return fault(409, "insufficient_balance", "You do not have enough gold")
+	case errors.Is(err, economy.ErrInvalidRequest):
+		return fault(400, "invalid_amount", "Slot cost is invalid")
+	}
+	return err
+}
+
 // issue mints an access token plus a brand-new refresh-token family.
 func earnedChest(chest *accounts.EarnedChest) *InventoryItem {
 	if chest == nil {
@@ -186,7 +246,15 @@ func (service *AuthService) handles(path string) bool {
 		path == "/v2/stats/level" ||
 		path == "/v2/stats/endless" ||
 		path == "/v2/stats/slot" ||
+		path == "/v2/wallet" ||
+		path == "/v2/wallet/consume" ||
+		path == "/v2/skins" ||
+		path == "/v2/skins/select" ||
+		path == "/v2/skins/upgrade" ||
+		path == "/v2/gatcha/draw" ||
+		path == "/v2/slot/spin" ||
 		path == "/v2/inventory" ||
+		path == "/v2/inventory/consume" ||
 		path == "/v2/inventory/open" ||
 		path == "/v2/account" ||
 		strings.HasPrefix(path, "/v2/account/") ||
@@ -442,6 +510,24 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 			writeError(writer, storeFault(err))
 			return
 		}
+		if service.Economy == nil {
+			writeError(writer, fault(503, "wallet_unavailable", "Wallet service is unavailable"))
+			return
+		}
+		wallet, err := service.Economy.Wallet(ctx, principal.AccountID)
+		if err != nil {
+			writeError(writer, economyFault(err))
+			return
+		}
+		if service.Skins == nil {
+			writeError(writer, fault(503, "skins_unavailable", "Skin service is unavailable"))
+			return
+		}
+		skinState, err := service.Skins.State(ctx, principal.AccountID)
+		if err != nil {
+			writeError(writer, skinFault(err))
+			return
+		}
 		writeJSON(writer, 200, MeReply{Player: Player{
 			ID:               account.ID,
 			DisplayName:      account.DisplayName,
@@ -450,7 +536,215 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 			EndlessBest:      progress.EndlessBest,
 			SlotMachineLevel: progress.SlotMachineLevel,
 			ChestProgress:    progress.ChestProgress,
-		}})
+		}, Wallet: &wallet, Skins: &skinState})
+
+	case "/v2/wallet":
+		if request.Method != http.MethodGet {
+			methodError(writer, "GET")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		if service.Economy == nil {
+			writeError(writer, fault(503, "wallet_unavailable", "Wallet service is unavailable"))
+			return
+		}
+		wallet, err := service.Economy.Wallet(ctx, principal.AccountID)
+		if err != nil {
+			writeError(writer, economyFault(err))
+			return
+		}
+		writeJSON(writer, 200, wallet)
+
+	case "/v2/skins":
+		if request.Method != http.MethodGet {
+			methodError(writer, "GET")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		if service.Skins == nil {
+			writeError(writer, fault(503, "skins_unavailable", "Skin service is unavailable"))
+			return
+		}
+		state, err := service.Skins.State(ctx, principal.AccountID)
+		if err != nil {
+			writeError(writer, skinFault(err))
+			return
+		}
+		writeJSON(writer, 200, map[string]any{"skins": state})
+
+	case "/v2/skins/select":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		if service.Skins == nil {
+			writeError(writer, fault(503, "skins_unavailable", "Skin service is unavailable"))
+			return
+		}
+		var body skins.SelectRequest
+		if err := decode(writer, request, &body, "kind", "item_id"); err != nil {
+			writeError(writer, err)
+			return
+		}
+		state, err := service.Skins.Select(ctx, principal.AccountID, body)
+		if err != nil {
+			writeError(writer, skinFault(err))
+			return
+		}
+		writeJSON(writer, 200, map[string]any{"skins": state})
+
+	case "/v2/skins/upgrade":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		if service.Skins == nil {
+			writeError(writer, fault(503, "skins_unavailable", "Skin service is unavailable"))
+			return
+		}
+		var body skins.UpgradeRequest
+		if err := decode(writer, request, &body, "item_id", "idempotency_key"); err != nil {
+			writeError(writer, err)
+			return
+		}
+		reply, err := service.Skins.Upgrade(ctx, principal.AccountID, body)
+		if err != nil {
+			writeError(writer, skinFault(err))
+			return
+		}
+		writeJSON(writer, 200, reply)
+
+	case "/v2/gatcha/draw":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		if service.Skins == nil || service.Economy == nil {
+			writeError(writer, fault(503, "skins_unavailable", "Skin service is unavailable"))
+			return
+		}
+		var body skins.DrawRequest
+		if err := decode(writer, request, &body, "count", "idempotency_key"); err != nil {
+			writeError(writer, err)
+			return
+		}
+		reply, err := service.Skins.Draw(ctx, principal.AccountID, body, service.Economy)
+		if err != nil {
+			writeError(writer, skinFault(err))
+			return
+		}
+		writeJSON(writer, 200, reply)
+
+	case "/v2/slot/spin":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		if service.Slot == nil || service.Economy == nil {
+			writeError(writer, fault(503, "slot_unavailable", "Slot service is unavailable"))
+			return
+		}
+		var body slot.SpinRequest
+		if err := decode(writer, request, &body, "grade", "idempotency_key"); err != nil {
+			writeError(writer, err)
+			return
+		}
+		reply, err := service.Slot.Spin(ctx, principal.AccountID, body, service.Economy)
+		if err != nil {
+			writeError(writer, slotFault(err))
+			return
+		}
+		writeJSON(writer, 200, reply)
+
+	case "/v2/inventory/consume":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		var body inventory.ConsumeRequest
+		if err := decode(writer, request, &body, "instance_id", "idempotency_key"); err != nil {
+			writeError(writer, err)
+			return
+		}
+		if service.Inventory == nil || service.Economy == nil {
+			writeError(writer, fault(503, "wallet_unavailable", "Inventory service is unavailable"))
+			return
+		}
+		reply, err := service.Inventory.Consume(ctx, principal.AccountID, body, service.Economy)
+		if err != nil {
+			writeError(writer, inventoryFault(err))
+			return
+		}
+		writeJSON(writer, 200, reply)
+
+	case "/v2/wallet/consume":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		if service.Economy == nil {
+			writeError(writer, fault(503, "wallet_unavailable", "Wallet service is unavailable"))
+			return
+		}
+		var body struct {
+			Currency       string  `json:"currency"`
+			Base           float64 `json:"base"`
+			KPower         int64   `json:"k_power"`
+			IdempotencyKey string  `json:"idempotency_key"`
+		}
+		if err := decode(writer, request, &body, "currency", "base", "k_power", "idempotency_key"); err != nil {
+			writeError(writer, err)
+			return
+		}
+		if len(body.IdempotencyKey) < 8 || len(body.IdempotencyKey) > 128 {
+			writeError(writer, fault(400, "invalid_idempotency_key", "idempotency_key must be 8 to 128 characters"))
+			return
+		}
+		wallet, err := service.Economy.Debit(ctx, principal.AccountID, body.Currency,
+			economy.Value{Base: body.Base, KPower: body.KPower}, body.IdempotencyKey)
+		if err != nil {
+			writeError(writer, economyFault(err))
+			return
+		}
+		writeJSON(writer, 200, wallet)
 
 	// The legacy /v1/stats/level writes to bbolt, which the account system never
 	// reads; this advances the Postgres progress row that /v2/me serves.

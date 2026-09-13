@@ -79,7 +79,9 @@ public static class RankedRecoveryChecks
 			{
 				Check(++iterations < 100, "coroutine did not terminate");
 				IEnumerator routine = stack.Peek();
-				if (routine.GetType().Name.StartsWith("<Request>", StringComparison.Ordinal))
+				string routineName = routine.GetType().Name;
+				bool rawRequest = routineName.StartsWith("<RequestWithToken>", StringComparison.Ordinal);
+				if (routineName.StartsWith("<Request>", StringComparison.Ordinal) || rawRequest)
 				{
 					Check(requests < steps.Length, "unexpected request or auth retry loop");
 					Step step = steps[requests++];
@@ -101,6 +103,7 @@ public static class RankedRecoveryChecks
 					Set("status", step.status);
 					Set("response", RankedApi.ParseResponse(step.json));
 					Set("error", step.failure);
+					if (rawRequest) ((Action<string>)Field(routine, "raw"))?.Invoke(step.json);
 					stack.Pop();
 					continue;
 				}
@@ -129,16 +132,63 @@ public static class RankedRecoveryChecks
 		return "{\"token\":\"" + token + "\",\"registration_key\":\"" + RegistrationKey + "\",\"registration_name\":\"" + OriginalName
 			+ "\",\"registration_name_saved\":" + (credentials ? "true" : "false") + Pending + "}";
 	}
+	private static string AccountSaved()
+	{
+		return "{\"access_token\":\"test-access\",\"refresh_token\":\"test-refresh\",\"account_id\":\"player-one\",\"is_anonymous\":true}";
+	}
 	private static Step Unauthorized() { return new Step("GET", "/me", 401, failure: "Unauthorized"); }
 	private static Step Recovery() { return new Step("POST", "/players/recover", 200, "{\"token\":\"recovered-token\",\"player\":" + PlayerJson + "}", name: OriginalName); }
 	private static Step Me() { return new Step("GET", "/me", 200, "{\"player\":" + PlayerJson + "}"); }
+	private static Step AccountMe()
+	{
+		return new Step("GET", "/me", 200, "{\"player\":{\"id\":\"player-one\",\"display_name\":\"Original registration\",\"cleared_level\":7,\"player_rank\":2,\"endless_best\":42,\"slot_machine_level\":3},\"wallet\":{\"gold\":{\"base\":123.5,\"k_power\":2},\"diamond\":{\"base\":8,\"k_power\":0},\"banana\":{\"base\":2,\"k_power\":0}},\"skins\":{\"selected_skin_id\":0,\"selected_wing_id\":0,\"gatcha_cost\":{\"base\":1.3,\"k_power\":0},\"owned\":[{\"kind\":\"gorilla\",\"item_id\":0,\"level\":1,\"candy\":0},{\"kind\":\"wing\",\"item_id\":0,\"level\":1,\"candy\":0}]}}");
+	}
 	private static Step EmptyInventory() { return new Step("GET", "/inventory", 200, "{\"inventory\":[]}"); }
+
+	private sealed class LocalState : IDisposable
+	{
+		private readonly GR_InfiniCoin.InfiniCoin gold = new GR_InfiniCoin.InfiniCoin(Inventory.Gold.Value);
+		private readonly GR_InfiniCoin.InfiniCoin diamond = new GR_InfiniCoin.InfiniCoin(Inventory.Diamond.Value);
+		private readonly GR_InfiniCoin.InfiniCoin banana = new GR_InfiniCoin.InfiniCoin(Inventory.BananaValue.Value);
+		private readonly int selectedSkin = GorillaSkinManager.SelectedCharacterId;
+		private readonly int selectedWing = GorillaWing.GetCurrentWingId();
+		private readonly List<RankedApi.SkinItem> gorillas = new List<RankedApi.SkinItem>();
+		private readonly bool[] wings = GorillaWing.IsHavingWings == null ? null : (bool[])GorillaWing.IsHavingWings.Clone();
+
+		public LocalState()
+		{
+			foreach (GorillaSkinAsset asset in GorillaSkinAssets.Instance.gorillaSkinsAsset)
+			{
+				GorillaData data = GorillaSkinDataController.Instance.FindDataById(asset.id);
+				gorillas.Add(new RankedApi.SkinItem { kind = "gorilla", item_id = asset.id, level = data.Level, candy = data.Candy });
+			}
+		}
+
+		public void Dispose()
+		{
+			Inventory.Gold.Value = gold;
+			Inventory.Diamond.Value = diamond;
+			Inventory.BananaValue.Value = banana;
+			GorillaSkinDataController.Instance.ApplyAuthoritative(gorillas.ToArray());
+			GorillaSkinManager.ChangeSelectedCharacter(selectedSkin);
+			GorillaWing.IsHavingWings = wings;
+			typeof(GorillaWing).GetField("_currentWing", BindingFlags.Static | BindingFlags.NonPublic).SetValue(null, selectedWing);
+			PlayerPrefs.SetInt("CurrentWing", selectedWing);
+			if (wings != null)
+			{
+				var value = new System.Text.StringBuilder(wings.Length);
+				foreach (bool owned in wings) value.Append(owned ? '1' : '0');
+				PlayerPrefs.SetString("WingHavingData", value.ToString());
+			}
+			PlayerPrefs.Save();
+		}
+	}
 
 	public static int RunContainerChecks()
 	{
 		int passed = 0;
 		foreach (string keyInstance in new[] { "", "synthetic-key" })
-		using (var test = new Harness("{\"token\":\"test-token\"}"))
+		using (var test = new Harness(AccountSaved()))
 		{
 			string receiptKey = null;
 			Action<RankedApi.Response, string> failed = (reply, failure) => Check(reply == null && failure != null, "failed opening granted rewards");
@@ -149,13 +199,13 @@ public static class RankedRecoveryChecks
 				Check(!string.IsNullOrEmpty(receiptKey) && test.Disk.Contains(receiptKey), "opening key not persisted before request");
 				Check((string)Field(body, "key_instance_id") == keyInstance, "container key changed");
 			};
-			test.DriveWithArgs("OpenContainerJob", new object[] { "synthetic-chest", keyInstance, failed }, Me(), lost);
+			test.DriveWithArgs("OpenContainerJob", new object[] { "synthetic-chest", keyInstance, failed }, lost);
 			test.Load(test.Disk);
-			test.DriveWithArgs("OpenContainerJob", new object[] { "different-chest", keyInstance, failed }, Me());
+			test.DriveWithArgs("OpenContainerJob", new object[] { "different-chest", keyInstance, failed });
 			Check(test.Disk.Contains(receiptKey), "conflict discarded pending opening");
 			var malformed = new Step("POST", "/inventory/open", 200, "{}");
 			malformed.inspect = body => Check((string)Field(body, "idempotency_key") == receiptKey, "malformed retry changed opening key");
-			test.DriveWithArgs("OpenContainerJob", new object[] { "synthetic-chest", keyInstance, failed }, Me(), malformed);
+			test.DriveWithArgs("OpenContainerJob", new object[] { "synthetic-chest", keyInstance, failed }, malformed);
 			Check(Field(test.Get("saved"), "pending_open") != null, "malformed response discarded receipt");
 			var reward = new RankedApi.InventoryItem { item_id = "synthetic-reward", instance_id = "synthetic-grant", remaining_uses = 2 };
 			var response = new RankedApi.Response
@@ -167,16 +217,16 @@ public static class RankedRecoveryChecks
 			var retry = new Step("POST", "/inventory/open", 200, JsonUtility.ToJson(response));
 			retry.inspect = body => Check((string)Field(body, "idempotency_key") == receiptKey, "opening replay changed key");
 			bool called = false;
-			test.DriveWithArgs("OpenContainerJob", new object[] { "synthetic-chest", keyInstance, (Action<RankedApi.Response, string>)((reply, failure) => { called = true; Check(failure == null && reply.granted_items[0].remaining_uses == 2 && reply.container.remaining_uses == 0, "server opening response lost"); }) }, Me(), retry);
+			test.DriveWithArgs("OpenContainerJob", new object[] { "synthetic-chest", keyInstance, (Action<RankedApi.Response, string>)((reply, failure) => { called = true; Check(failure == null && reply.granted_items[0].remaining_uses == 2 && reply.container.remaining_uses == 0, "server opening response lost"); }) }, retry);
 			Check(called && Field(test.Get("saved"), "pending_open") == null, "opening receipt not reconciled");
-			Check(test.Value("token") == "test-token", "opening reset account identity");
+			Check(test.Value("access_token") == "test-access", "opening reset account identity");
 			passed++;
 		}
 		foreach (int status in new[] { 400, 404, 422, 501 })
-		using (var test = new Harness("{\"token\":\"test-token\"}"))
+			using (var test = new Harness(AccountSaved()))
 		{
 			bool called = false;
-			test.DriveWithArgs("OpenContainerJob", new object[] { "synthetic-chest", "", (Action<RankedApi.Response, string>)((reply, failure) => { called = true; Check(reply == null && failure != null, "rejection granted rewards"); }) }, Me(), new Step("POST", "/inventory/open", status, "{\"error\":{\"code\":\"container_rules_unavailable\"}}", "No approved loot"));
+			test.DriveWithArgs("OpenContainerJob", new object[] { "synthetic-chest", "", (Action<RankedApi.Response, string>)((reply, failure) => { called = true; Check(reply == null && failure != null, "rejection granted rewards"); }) }, new Step("POST", "/inventory/open", status, "{\"error\":{\"code\":\"container_rules_unavailable\"}}", "No approved loot"));
 			Check(called && Field(test.Get("saved"), "pending_open") == null, "definitive rejection blocked future openings");
 			passed++;
 		}
@@ -238,6 +288,7 @@ public static class RankedRecoveryChecks
 	[MenuItem("Tools/Flying Gorilla/Check Ranked Recovery")]
 	public static void RunAll()
 	{
+		using var localState = new LocalState();
 		int originalRank = Inventory.PlayerRank;
 		var originalItems = PlayFabInventory.PlayFabItemList;
 		var originalInventoryEvent = PlayFabInventory.OnInventoryUpdated;
@@ -258,6 +309,83 @@ public static class RankedRecoveryChecks
 		Check(!EditorApplication.isPlaying, "run checks outside Play mode");
 		int passed = 0;
 		string desiredName = (Settings.PlayerName ?? "").Trim();
+		using (var test = new Harness(AccountSaved()))
+		{
+			test.Drive("RefreshProgress", AccountMe());
+			Check(test.api.ServerClearedLevel == 7 && Math.Abs(Inventory.Gold.Value.baseValue - 123.5) < 0.001 && Inventory.Gold.Value.kPower == 2, "authoritative wallet or progress was not applied");
+			passed++;
+		}
+		using (var test = new Harness(AccountSaved()))
+		{
+			string key = null;
+			var lost = new Step("POST", "/gatcha/draw", 0, failure: "Lost draw response");
+			lost.inspect = body =>
+			{
+				key = (string)Field(body, "idempotency_key");
+				Check((int)Field(body, "count") == 2 && !string.IsNullOrEmpty(key) && test.Disk.Contains(key), "draw was not persisted before request");
+			};
+			test.DriveWithArgs("DrawGatchaJob", new object[] { 2, (Action<RankedApi.GatchaResponse, string>)((reply, failure) => Check(reply == null && failure != null, "lost draw granted rewards")) }, lost);
+			test.Load(test.Disk);
+			var drawReply = new RankedApi.GatchaResponse
+			{
+				results = new[] { new RankedApi.GatchaResult { is_new = true, item_type = 0, item_id = 3 }, new RankedApi.GatchaResult { is_new = true, item_type = 1, item_id = 2 } },
+				wallet = new RankedApi.Wallet { gold = new RankedApi.WalletValue { @base = 0 }, diamond = new RankedApi.WalletValue { @base = 5.4 }, banana = new RankedApi.WalletValue { @base = 1 } },
+				skins = new RankedApi.SkinState { owned = new[] { new RankedApi.SkinItem { kind = "gorilla", item_id = 0, level = 1 }, new RankedApi.SkinItem { kind = "gorilla", item_id = 3, level = 1 }, new RankedApi.SkinItem { kind = "wing", item_id = 0, level = 1 }, new RankedApi.SkinItem { kind = "wing", item_id = 2, level = 1 } } }
+			};
+			var retry = new Step("POST", "/gatcha/draw", 200, JsonUtility.ToJson(drawReply));
+			retry.inspect = body => Check((int)Field(body, "count") == 2 && (string)Field(body, "idempotency_key") == key, "draw retry changed count or key");
+			bool called = false;
+			test.DriveWithArgs("DrawGatchaJob", new object[] { 1, (Action<RankedApi.GatchaResponse, string>)((reply, failure) => { called = true; Check(failure == null && reply.results.Length == 2, "draw retry lost results"); }) }, retry);
+			Check(called && Field(test.Get("saved"), "pending_gatcha") == null && Math.Abs(Inventory.Diamond.Value.baseValue - 5.4) < 0.001, "draw retry did not reconcile state");
+			passed++;
+		}
+		using (var test = new Harness(AccountSaved()))
+		{
+			string key = null;
+			var lost = new Step("POST", "/slot/spin", 0, failure: "Lost spin response");
+			lost.inspect = body =>
+			{
+				key = (string)Field(body, "idempotency_key");
+				Check((int)Field(body, "grade") == 2 && !string.IsNullOrEmpty(key) && test.Disk.Contains(key), "slot spin was not persisted before request");
+			};
+			test.DriveWithArgs("SpinSlotJob", new object[] { 2, (Action<RankedApi.SlotSpinResponse, string>)((reply, failure) => Check(reply == null && failure != null, "lost slot response advanced animation")) }, lost);
+			test.Load(test.Disk);
+			var spinReply = new RankedApi.SlotSpinResponse
+			{
+				reels = new[] { 2, 2, 2 }, win_count = 3, payout_type = "gold",
+				payout = new RankedApi.WalletValue { @base = 50 },
+				wallet = new RankedApi.Wallet { gold = new RankedApi.WalletValue { @base = 146 }, diamond = new RankedApi.WalletValue { @base = 5 }, banana = new RankedApi.WalletValue { @base = 1 } }
+			};
+			var retry = new Step("POST", "/slot/spin", 200, JsonUtility.ToJson(spinReply));
+			retry.inspect = body => Check((int)Field(body, "grade") == 2 && (string)Field(body, "idempotency_key") == key, "slot replay changed grade or key");
+			bool called = false;
+			test.DriveWithArgs("SpinSlotJob", new object[] { 0, (Action<RankedApi.SlotSpinResponse, string>)((reply, failure) => { called = true; Check(failure == null && reply.reels[0] == 2 && reply.win_count == 3, "slot replay lost server outcome"); }) }, retry);
+			Check(called && Field(test.Get("saved"), "pending_slot_spin") == null && Math.Abs(Inventory.Gold.Value.baseValue - 146) < 0.001, "slot replay did not reconcile wallet");
+			passed++;
+		}
+		using (var test = new Harness(AccountSaved()))
+		{
+			string key = null;
+			var lost = new Step("POST", "/skins/upgrade", 0, failure: "Lost upgrade response");
+			lost.inspect = body =>
+			{
+				key = (string)Field(body, "idempotency_key");
+				Check((int)Field(body, "item_id") == 0 && !string.IsNullOrEmpty(key) && test.Disk.Contains(key), "upgrade was not persisted before request");
+			};
+			test.DriveWithArgs("UpgradeSkinJob", new object[] { 0, (Action<RankedApi.SkinUpgradeResponse, string>)((reply, failure) => Check(reply == null && failure != null, "lost upgrade changed skin")) }, lost);
+			test.Load(test.Disk);
+			var upgradeReply = new RankedApi.SkinUpgradeResponse
+			{
+				success = true, old_level = 2, new_level = 3,
+				skins = new RankedApi.SkinState { owned = new[] { new RankedApi.SkinItem { kind = "gorilla", item_id = 0, level = 3, candy = 1 }, new RankedApi.SkinItem { kind = "wing", item_id = 0, level = 1 } } }
+			};
+			var retry = new Step("POST", "/skins/upgrade", 200, JsonUtility.ToJson(upgradeReply));
+			retry.inspect = body => Check((int)Field(body, "item_id") == 0 && (string)Field(body, "idempotency_key") == key, "upgrade retry changed item or key");
+			bool called = false;
+			test.DriveWithArgs("UpgradeSkinJob", new object[] { 3, (Action<RankedApi.SkinUpgradeResponse, string>)((reply, failure) => { called = true; Check(failure == null && reply.old_level == 2 && reply.new_level == 3, "upgrade retry lost result"); }) }, retry);
+			Check(called && Field(test.Get("saved"), "pending_skin_upgrade") == null && GorillaSkinManager.FindDataById(0).Level == 3 && GorillaSkinManager.FindDataById(0).Candy == 1, "upgrade retry did not reconcile state");
+			passed++;
+		}
 		using (var test = new Harness("{}"))
 		{
 			test.Drive("Authenticate", new Step("POST", "/players", 0, failure: "Lost response", name: desiredName));
@@ -414,20 +542,20 @@ public static class RankedRecoveryChecks
 			Check(test.Value("pending_endless_key") != "endless-key" && (int)Field(test.Get("saved"), "pending_endless_score") == 99, "higher score was not queued with a fresh key");
 			passed++;
 		}
-		using (var test = new Harness("{\"token\":\"test-token\"}"))
+		using (var test = new Harness(AccountSaved()))
 		{
 			bool called = false;
-			test.DriveWithArgs("InventoryJob", new object[] { (Action<RankedApi.InventoryItem[], string>)((items, failure) => { called = true; Check(failure == null && items.Length == 1 && items[0].remaining_uses == 2, "inventory mapping failed"); }) }, Me(),
+			test.DriveWithArgs("InventoryJob", new object[] { (Action<RankedApi.InventoryItem[], string>)((items, failure) => { called = true; Check(failure == null && items.Length == 1 && items[0].remaining_uses == 2, "inventory mapping failed"); }) },
 				new Step("GET", "/inventory", 200, "{\"inventory\":[{\"item_id\":\"gold_x2\",\"instance_id\":\"owned\",\"remaining_uses\":2}]}"));
 			Check(called, "inventory callback missing");
 			string key = null;
 			var lost = new Step("POST", "/inventory/consume", 0, failure: "Lost consumption response");
 			lost.inspect = body => { key = (string)Field(body, "idempotency_key"); Check(!string.IsNullOrEmpty(key) && test.Disk.Contains(key), "consumption key not persisted first"); };
-			test.DriveWithArgs("ConsumeJob", new object[] { "owned", (Action<RankedApi.InventoryItem, string>)((item, failure) => Check(item == null && failure != null, "lost response credited an item")) }, Me(), lost);
+			test.DriveWithArgs("ConsumeJob", new object[] { "owned", (Action<RankedApi.InventoryItem, string>)((item, failure) => Check(item == null && failure != null, "lost response credited an item")) }, lost);
 			test.Load(test.Disk);
-			var retry = new Step("POST", "/inventory/consume", 200, "{\"consumed\":{\"instance_id\":\"owned\",\"remaining_uses\":1}}");
+			var retry = new Step("POST", "/inventory/consume", 200, "{\"consumed\":{\"item_id\":\"gold_x2\",\"instance_id\":\"owned\",\"remaining_uses\":1},\"wallet\":{\"gold\":{\"base\":20,\"k_power\":0},\"diamond\":{\"base\":5,\"k_power\":0},\"banana\":{\"base\":1,\"k_power\":0}}}");
 			retry.inspect = body => Check((string)Field(body, "idempotency_key") == key, "consumption replay changed key");
-			test.DriveWithArgs("ConsumeJob", new object[] { "owned", (Action<RankedApi.InventoryItem, string>)((item, failure) => Check(failure == null && item.remaining_uses == 1, "consumption acknowledgment lost")) }, Me(), retry);
+			test.DriveWithArgs("ConsumeJob", new object[] { "owned", (Action<RankedApi.InventoryItem, string>)((item, failure) => Check(failure == null && item.remaining_uses == 1 && Math.Abs(Inventory.Gold.Value.baseValue - 20) < 0.001, "consumption acknowledgment lost")) }, retry);
 			Check(Field(test.Get("saved"), "pending_consume") == null, "consumption receipt not reconciled");
 			passed++;
 		}
@@ -463,7 +591,7 @@ public static class RankedRecoveryChecks
 		}
 		foreach (string cardId in new[] { "gold_x2", "diamond_x2" })
 		{
-			using (var test = new Harness("{\"token\":\"test-token\"}"))
+			using (var test = new Harness(AccountSaved()))
 			{
 				var singleton = typeof(RankedApi).GetField("instance", BindingFlags.Static | BindingFlags.NonPublic);
 				object originalApi = singleton.GetValue(null);
@@ -477,7 +605,7 @@ public static class RankedRecoveryChecks
 						new PlayFab.ClientModels.ItemInstance { ItemId = cardId, ItemInstanceId = "owned-card", RemainingUses = 1 } };
 					PlayFabInventory.Catalog = new List<PlayFab.ClientModels.CatalogItem>();
 					Inventory.ConsumeCard(new CardData { cardId = cardId });
-					test.DriveQueued(Me(), new Step("POST", "/inventory/consume", 503, failure: "Injected card transport failure"));
+					test.DriveQueued(new Step("POST", "/inventory/consume", 503, failure: "Injected card transport failure"));
 					Check(PlayFabInventory.PlayFabItemList[0].RemainingUses == 1 && Field(test.Get("saved"), "pending_consume") != null, "failed card consumption changed ownership or lost retry");
 					passed++;
 				}

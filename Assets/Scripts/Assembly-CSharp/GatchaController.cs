@@ -136,26 +136,20 @@ public class GatchaController : MonoBehaviour
 		onGatchaFinish = gatchaFinish;
 		OverlayGatchaCameraToMainCamera();
 		count = Mathf.Clamp(count, 1, 10);
-		if (!PayDiamond(count))
+		RankedApi.Instance.DrawGatcha(count, delegate(RankedApi.GatchaResponse reply, string failure)
 		{
-			PopupUI.ShowToast(LocalizationSafe.Get(notEnoughDiamondMessage));
-			DestroyGatchaManager();
-			return;
-		}
-		gatchaResultData = new GatchaManager().Draw(count);
-		StartGatcha(gatchaResultData);
-		AdController.AddInterstitialAdPoint(0.4f);
-	}
-
-	private bool PayDiamond(int count)
-	{
-		InfiniCoin infiniCoin = GorillaSkinManager.GetGatchaCost() * count;
-		if (infiniCoin > Inventory.Diamond.Value)
-		{
-			return false;
-		}
-		Inventory.Diamond.Consume(infiniCoin);
-		return true;
+			if (failure != null || reply == null)
+			{
+				PopupUI.ShowToast(failure != null && failure.Contains("diamonds") ? LocalizationSafe.Get(notEnoughDiamondMessage) : failure ?? "Communication error.");
+				DestroyGatchaManager();
+				return;
+			}
+			gatchaResultData = new List<GatchaResultData>(reply.results.Length);
+			foreach (RankedApi.GatchaResult result in reply.results)
+				gatchaResultData.Add(new GatchaResultData(result.is_new, (GatchaItemType)result.item_type, result.item_id));
+			StartGatcha(gatchaResultData);
+			AdController.AddInterstitialAdPoint(0.4f);
+		});
 	}
 
 	public void StartGatcha(List<GatchaResultData> results)

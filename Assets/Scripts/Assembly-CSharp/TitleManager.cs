@@ -15,8 +15,6 @@ public class TitleManager : MonoBehaviour
 
 	public LotteryManager lotteryManager;
 
-	private readonly int firstLaunchReward = 100;
-
 	private void Start()
 	{
 		Instance = this;
@@ -24,14 +22,12 @@ public class TitleManager : MonoBehaviour
 		TitleCount = PlayerPrefs.GetInt("TitleCount", 0);
 		if (TitleCount == 0)
 		{
-			Inventory.Gold.Earn(firstLaunchReward);
 			// First launch relaxes the ad threshold from the 2.5f set in AdController's cctor.
 			AdController.ShowAdPoint = 10f;
 		}
 
 		TitleCount++;
 		PlayerPrefs.SetInt("TitleCount", TitleCount);
-		Inventory.Gold.Earn(TitleCount);
 
 		if (IsShowLottery)
 		{

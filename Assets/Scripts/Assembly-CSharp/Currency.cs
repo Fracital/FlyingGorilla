@@ -60,6 +60,17 @@ public class Currency
 		OnConsumed.Invoke(val);
 	}
 
+	public void SetAuthoritative(InfiniCoin next)
+	{
+		if (next == null) return;
+		InfiniCoin previous = value;
+		value = next;
+		Save();
+		if (previous == null || previous == next) return;
+		if (previous < next) OnEarn.Invoke(next - previous);
+		else if (previous > next) OnConsumed.Invoke(previous - next);
+	}
+
 	public static string MakeReadable(InfiniCoin value)
 	{
 		return value.ToString();

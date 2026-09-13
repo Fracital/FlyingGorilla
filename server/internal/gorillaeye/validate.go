@@ -130,16 +130,15 @@ type Reward struct {
 	Diamonds int
 }
 
-// Grant derives the reward for a settled run.
+// Grant derives the reward for a settled run. Pickup counts remain zero until
+// collectible prefab RNG and collision are reproduced by the server.
 func Grant(run Run, state sim.State) Reward {
 	if !state.Cleared {
-		return Reward{Score: int(state.Score), Bananas: state.Bananas, Diamonds: state.Diamonds}
+		return Reward{Score: int(state.Score)}
 	}
 	return Reward{
-		Cleared:  true,
-		Level:    run.Level,
-		Score:    int(state.Score),
-		Bananas:  state.Bananas,
-		Diamonds: state.Diamonds,
+		Cleared: true,
+		Level:   run.Level,
+		Score:   int(state.Score),
 	}
 }

@@ -11,6 +11,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"fg-api/internal/economy"
 )
 
 var (
@@ -146,18 +148,25 @@ func (s *Store) Settle(ctx context.Context, runID, state, reason string, reward 
 		return fmt.Errorf("runs: settle: %w", err)
 	}
 
-	if state == "validated" && reward.Cleared {
-		_, err = tx.Exec(ctx, `
-			UPDATE progress
-			SET cleared_level = greatest(cleared_level, $2),
-			    banana_base = (fg_bignum_add(banana_base, banana_k_power, $3)).base,
-			    banana_k_power = (fg_bignum_add(banana_base, banana_k_power, $3)).k_power,
-			    diamond_base = (fg_bignum_add(diamond_base, diamond_k_power, $4)).base,
-			    diamond_k_power = (fg_bignum_add(diamond_base, diamond_k_power, $4)).k_power,
-			    updated_at = now()
-			WHERE account_id = $1`, accountID, reward.Level, reward.Bananas, reward.Diamonds)
-		if err != nil {
-			return fmt.Errorf("runs: apply reward: %w", err)
+	if state == "validated" || state == "abandoned" {
+		if reward.Cleared {
+			if _, err = tx.Exec(ctx, `UPDATE progress SET cleared_level = greatest(cleared_level, $2), updated_at = now() WHERE account_id = $1`, accountID, reward.Level); err != nil {
+				return fmt.Errorf("runs: apply level reward: %w", err)
+			}
+		}
+		// GorillaEye currently reports collectible counts, not their local
+		// presentation multiplier. A validated banana therefore credits one gold;
+		// the client-side BananaValue remains a separate multiplier until its
+		// seeded collectible metadata is part of the server simulation.
+		if reward.Bananas > 0 {
+			if _, err = economy.CreditWithin(ctx, tx, accountID, "gold", economy.Value{Base: float64(reward.Bananas)}); err != nil {
+				return fmt.Errorf("runs: apply banana reward: %w", err)
+			}
+		}
+		if reward.Diamonds > 0 {
+			if _, err = economy.CreditWithin(ctx, tx, accountID, "diamond", economy.Value{Base: float64(reward.Diamonds)}); err != nil {
+				return fmt.Errorf("runs: apply diamond reward: %w", err)
+			}
 		}
 	}
 

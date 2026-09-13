@@ -368,8 +368,8 @@ func TestGrantUsesServerState(t *testing.T) {
 	if !reward.Cleared || reward.Level != run.Level {
 		t.Fatalf("cleared reward: %+v", reward)
 	}
-	if reward.Score != 42 || reward.Bananas != 3 || reward.Diamonds != 1 {
-		t.Fatalf("reward did not come from server state: %+v", reward)
+	if reward.Score != 42 || reward.Bananas != 0 || reward.Diamonds != 0 {
+		t.Fatalf("unmodeled pickups were granted: %+v", reward)
 	}
 
 	died := sim.State{Score: 10.5, Bananas: 2}

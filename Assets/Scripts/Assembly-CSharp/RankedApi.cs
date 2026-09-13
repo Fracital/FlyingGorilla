@@ -11,10 +11,21 @@ public sealed partial class RankedApi : MonoBehaviour
 	[Serializable] public sealed class Player { public string id; public string display_name; public int cleared_level; public int player_rank; public int endless_best; public int slot_machine_level; public int chest_progress; }
 	[Serializable] public sealed class Entry { public string player_id; public string display_name; public int score; public int position; }
 	[Serializable] public sealed class ConfigValue { public string key; public string value; }
+	[Serializable] public sealed class WalletValue { public double @base; public long k_power; }
+	[Serializable] public sealed class Wallet { public WalletValue gold; public WalletValue diamond; public WalletValue banana; }
+	[Serializable] public sealed class SkinItem { public string kind; public int item_id; public int level; public int candy; }
+	[Serializable] public sealed class SkinState { public int selected_skin_id; public int selected_wing_id; public WalletValue gatcha_cost; public SkinItem[] owned; }
+	[Serializable] public sealed class GatchaResult { public bool is_new; public int item_type; public int item_id; }
+	[Serializable] public sealed class GatchaResponse { public GatchaResult[] results; public SkinState skins; public Wallet wallet; public ApiError error; }
+	[Serializable] public sealed class SkinUpgradeResponse { public bool success; public int old_level; public int new_level; public SkinState skins; public ApiError error; }
+	[Serializable] public sealed class SlotSpinResponse { public int[] reels; public int win_count; public string payout_type; public WalletValue payout; public int jackpot_remaining; public Wallet wallet; public ApiError error; }
 	[Serializable] public sealed class InventoryItem { public string item_id; public string instance_id; public int remaining_uses; }
 	[Serializable] private sealed class ConsumeRequest { public string instance_id; public string idempotency_key; }
 	[Serializable] private sealed class OpenRequest { public string instance_id; public string key_instance_id; public string idempotency_key; }
-	[Serializable] public sealed class Response { public string token; public Player player; public InventoryItem earned_chest; public Entry[] entries; public Entry entry; public ApiError error; public ConfigValue[] values; public string source; public InventoryItem[] inventory; public InventoryItem consumed; public InventoryItem container; public InventoryItem key; public InventoryItem[] granted_items; public string revision; }
+	[Serializable] private sealed class GatchaRequest { public int count; public string idempotency_key; }
+	[Serializable] private sealed class SkinUpgradeRequest { public int item_id; public string idempotency_key; }
+	[Serializable] private sealed class SlotSpinRequest { public int grade; public string idempotency_key; }
+	[Serializable] public sealed class Response { public string token; public Player player; public Wallet wallet; public SkinState skins; public InventoryItem earned_chest; public Entry[] entries; public Entry entry; public ApiError error; public ConfigValue[] values; public string source; public InventoryItem[] inventory; public InventoryItem consumed; public InventoryItem container; public InventoryItem key; public InventoryItem[] granted_items; public string revision; }
 	[Serializable] public sealed class ApiError { public string code; public string message; }
 	[Serializable] private sealed class Registration { public string display_name; public string registration_key; }
 	[Serializable] private sealed class Rename { public string display_name; }
@@ -34,6 +45,9 @@ public sealed partial class RankedApi : MonoBehaviour
 		public int pending_slot_level;
 		public ConsumeRequest pending_consume;
 		public OpenRequest pending_open;
+		public GatchaRequest pending_gatcha;
+		public SkinUpgradeRequest pending_skin_upgrade;
+		public SlotSpinRequest pending_slot_spin;
 		// Account system. registration_key doubles as the device key.
 		public string access_token;
 		public string refresh_token;
@@ -94,6 +108,9 @@ public sealed partial class RankedApi : MonoBehaviour
 		if (saved.pending_segments == null) saved.pending_segments = new List<PendingSegment>();
 		if (saved.pending_consume != null && string.IsNullOrEmpty(saved.pending_consume.idempotency_key)) saved.pending_consume = null;
 		if (saved.pending_open != null && string.IsNullOrEmpty(saved.pending_open.idempotency_key)) saved.pending_open = null;
+		if (saved.pending_gatcha != null && (saved.pending_gatcha.count < 1 || string.IsNullOrEmpty(saved.pending_gatcha.idempotency_key))) saved.pending_gatcha = null;
+		if (saved.pending_skin_upgrade != null && string.IsNullOrEmpty(saved.pending_skin_upgrade.idempotency_key)) saved.pending_skin_upgrade = null;
+		if (saved.pending_slot_spin != null && (saved.pending_slot_spin.grade < 0 || string.IsNullOrEmpty(saved.pending_slot_spin.idempotency_key))) saved.pending_slot_spin = null;
 		if (string.IsNullOrEmpty(saved.pending_endless_key)) saved.pending_endless_score = 0;
 	}
 
@@ -356,16 +373,21 @@ public sealed partial class RankedApi : MonoBehaviour
 	public void GetInventory(Action<InventoryItem[], string> callback) { Enqueue(InventoryJob(callback), failure => callback(null, failure)); }
 	private IEnumerator InventoryJob(Action<InventoryItem[], string> callback)
 	{
-		yield return Authenticate();
-		if (error == null) yield return Request("GET", "/inventory");
-		if (error == null && response.inventory == null) error = "Invalid inventory response";
+		yield return EnsureAccountJob();
+		string payload = null;
+		if (error == null) yield return AccountRequest("GET", "/inventory", null, true, text => payload = text);
+		if (error == null)
+		{
+			response = ParseResponse(payload);
+			if (response?.inventory == null) error = "Invalid inventory response";
+		}
 		callback(error == null ? response.inventory : null, error);
 	}
 
 	public void ConsumeItem(string instanceId, Action<InventoryItem, string> callback) { Enqueue(ConsumeJob(instanceId, callback), failure => callback(null, failure)); }
 	private IEnumerator ConsumeJob(string instanceId, Action<InventoryItem, string> callback)
 	{
-		yield return Authenticate();
+		yield return EnsureAccountJob();
 		if (error != null) { callback(null, error); yield break; }
 		if (string.IsNullOrEmpty(instanceId)) { callback(null, "Item instance required"); yield break; }
 		if (saved.pending_consume != null && saved.pending_consume.instance_id != instanceId) { callback(null, "Retry the pending item consumption first"); yield break; }
@@ -374,20 +396,24 @@ public sealed partial class RankedApi : MonoBehaviour
 			saved.pending_consume = new ConsumeRequest { instance_id = instanceId, idempotency_key = Secret() };
 			Save();
 		}
-		yield return Request("POST", "/inventory/consume", saved.pending_consume);
+		string payload = null;
+		yield return AccountRequest("POST", "/inventory/consume", saved.pending_consume, true, text => payload = text);
+		response = ParseResponse(payload);
 		if (error == null && (response.consumed == null || response.consumed.instance_id != instanceId || response.consumed.remaining_uses < 0)) error = "Invalid item acknowledgment";
-		if (error == null || (response?.error != null && (status == 400 || status == 404 || status == 501)))
+		if (error == null && response.wallet == null) error = "Invalid wallet acknowledgment";
+		if (error == null || (response?.error != null && (status == 400 || status == 404 || status == 409 || status == 501)))
 		{
 			saved.pending_consume = null;
 			Save();
 		}
+		if (error == null) ApplyWallet(response.wallet);
 		callback(error == null ? response.consumed : null, error);
 	}
 
 	public void OpenContainer(string instanceId, string keyInstanceId, Action<Response, string> callback) { Enqueue(OpenContainerJob(instanceId, keyInstanceId ?? "", callback), failure => callback(null, failure)); }
 	private IEnumerator OpenContainerJob(string instanceId, string keyInstanceId, Action<Response, string> callback)
 	{
-		yield return Authenticate();
+		yield return EnsureAccountJob();
 		if (error != null) { callback(null, error); yield break; }
 		if (string.IsNullOrEmpty(instanceId)) { callback(null, "Container instance required"); yield break; }
 		if (saved.pending_open != null && (saved.pending_open.instance_id != instanceId || saved.pending_open.key_instance_id != keyInstanceId)) { callback(null, "Retry the pending container opening first"); yield break; }
@@ -396,14 +422,16 @@ public sealed partial class RankedApi : MonoBehaviour
 			saved.pending_open = new OpenRequest { instance_id = instanceId, key_instance_id = keyInstanceId, idempotency_key = Secret() };
 			Save();
 		}
-		yield return Request("POST", "/inventory/open", saved.pending_open);
+		string payload = null;
+		yield return AccountRequest("POST", "/inventory/open", saved.pending_open, true, text => payload = text);
+		response = ParseResponse(payload);
 		if (error == null && (response.container == null || response.container.instance_id != instanceId || response.container.remaining_uses < 0 || response.inventory == null || response.granted_items == null || response.granted_items.Length == 0 || string.IsNullOrEmpty(response.source) || string.IsNullOrEmpty(response.revision) || (keyInstanceId.Length == 0 ? response.key != null : response.key == null || response.key.instance_id != keyInstanceId || response.key.remaining_uses < 0))) error = "Invalid container acknowledgment";
 		if (error == null)
 		{
 			foreach (var item in response.granted_items)
 				if (item == null || string.IsNullOrEmpty(item.item_id) || string.IsNullOrEmpty(item.instance_id) || item.remaining_uses < 1) { error = "Invalid container reward"; break; }
 		}
-		if (error == null || (response?.error != null && (status == 400 || status == 404 || status == 422 || status == 501 || (status == 409 && (response.error.code == "key_not_owned" || response.error.code == "inventory_limit")))))
+		if (error == null || (response?.error != null && (status == 400 || status == 404 || status == 422 || status == 501 || (status == 409 && (response.error.code == "key_not_owned" || response.error.code == "inventory_limit" || response.error.code == "item_not_owned" || response.error.code == "not_a_container")))))
 		{
 			saved.pending_open = null;
 			Save();

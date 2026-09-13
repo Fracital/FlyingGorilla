@@ -48,6 +48,10 @@ namespace Pinbit.SlotMachine
 
 		private readonly List<Tween> pendingAutoStops = new List<Tween>();
 
+		private bool requestingSpin;
+
+		private RankedApi.SlotSpinResponse serverSpin;
+
 		private void Awake()
 		{
 			reelsController.Initialize(symbols.ConvertAll((SlotSymbol s) => s.prefab).ToArray());
@@ -176,15 +180,50 @@ namespace Pinbit.SlotMachine
 			if (Time.time > waitUntilTime && (!autoStop || state == 0))
 			{
 				waitUntilTime = Time.time + 0.1f;
-				DoNext();
-				if (autoStop)
+				if (state == 0)
 				{
-					waitUntilTime += 1.7f;
-					KillPendingAutoStops();
-					pendingAutoStops.Add(DOVirtual.DelayedCall(0.5f, DoNext));
-					pendingAutoStops.Add(DOVirtual.DelayedCall(1f, DoNext));
-					pendingAutoStops.Add(DOVirtual.DelayedCall(1.5f, DoNext));
+					RequestSpin();
 				}
+				else DoNext();
+			}
+		}
+
+		private void RequestSpin()
+		{
+			if (requestingSpin) return;
+			requestingSpin = true;
+			RankedApi.Instance.SpinSlot(machineGrade, OnSpinAuthorized);
+		}
+
+		private void OnSpinAuthorized(RankedApi.SlotSpinResponse reply, string requestError)
+		{
+			requestingSpin = false;
+			if (!this) return;
+			if (reply == null || !string.IsNullOrEmpty(requestError))
+			{
+				Debug.LogWarning("Slot spin unavailable: " + requestError);
+				waitUntilTime = Time.time + 0.5f;
+				return;
+			}
+			for (int index = 0; index < reply.reels.Length; index++)
+			{
+				if (reply.reels[index] < 0 || reply.reels[index] >= symbols.Count)
+				{
+					Debug.LogWarning("Slot spin returned an invalid symbol");
+					return;
+				}
+			}
+			serverSpin = reply;
+			slotRandom.result = new List<int>(reply.reels);
+			state = 1;
+			StartSpin();
+			if (autoStop)
+			{
+				waitUntilTime = Time.time + 1.8f;
+				KillPendingAutoStops();
+				pendingAutoStops.Add(DOVirtual.DelayedCall(0.5f, DoNext));
+				pendingAutoStops.Add(DOVirtual.DelayedCall(1f, DoNext));
+				pendingAutoStops.Add(DOVirtual.DelayedCall(1.5f, DoNext));
 			}
 		}
 
@@ -234,11 +273,7 @@ namespace Pinbit.SlotMachine
 				}
 				state = ((state == 3) ? 0 : (state + 1));
 			}
-			else if ((bool)moneyPay && moneyPay.PayMoney())
-			{
-				state++;
-				StartSpin();
-			}
+			else RequestSpin();
 		}
 
 		public void StartChanceTime()
@@ -269,26 +304,29 @@ namespace Pinbit.SlotMachine
 				// v3.10 quirk: the jackpot test reads reel 0 but the payout is taken from reel 1.
 				if (symbols[result[0]].payoutType == LotteryPayoutType.Jackpot)
 				{
-					StartJackpot();
+					StartJackpot(serverSpin != null ? serverSpin.jackpot_remaining : 0);
 				}
-				else
-				{
-					payout.Win3(symbols[result[1]], PayoutMultiplier(machineGrade));
-				}
+				else ShowServerPayout();
 				waitUntilTime = Time.time + 3f;
 			}
 			else if (slotRandom.IsWin2() && symbols[result[1]].win2PayoutValue > 0f)
 			{
 				effectController.onWin.Invoke();
-				payout.Win2(symbols[result[1]], PayoutMultiplier(machineGrade));
+				ShowServerPayout();
 				waitUntilTime = Time.time + 1f;
 			}
 			FirebaseAnalyticsManager.Instance.PlayLotteryMachine("Slot", TryCost(machineGrade));
 		}
 
+		private void ShowServerPayout()
+		{
+			if (serverSpin?.payout == null || string.IsNullOrEmpty(serverSpin.payout_type)) return;
+			payout.ShowServerPayout(serverSpin.payout_type,
+				new InfiniCoin(serverSpin.payout.@base, serverSpin.payout.k_power));
+		}
+
 		public void StartSpin()
 		{
-			CalcResult();
 			effectController.onSpinStart.Invoke();
 			if (jackpotCount <= 0 && (bool)jingleAudio)
 			{
@@ -305,7 +343,6 @@ namespace Pinbit.SlotMachine
 			}
 			// v3.10 bug: both counters are decremented unconditionally every spin, so they run negative.
 			chanceCount--;
-			jackpotCount--;
 			reelsController.StartSpin(slotRandom.result.ToArray());
 			PlayCount++;
 			PlayerPrefs.SetInt("SlotCount", PlayCount);
@@ -314,6 +351,13 @@ namespace Pinbit.SlotMachine
 				resultPanel.ClearResult();
 			}
 			payoutId = ((slotRandom.IsWin2() || slotRandom.IsWin3()) ? (slotRandom.result[1] * 2 + (slotRandom.IsWin3() ? 1 : 0)) : (-1));
+		}
+
+		private void StartJackpot(int remaining)
+		{
+			jackpotCount = Mathf.Max(0, remaining);
+			jingleAudio.StartJackpotJingle();
+			effectController.onJackpot.Invoke();
 		}
 
 		private void CalcResult()

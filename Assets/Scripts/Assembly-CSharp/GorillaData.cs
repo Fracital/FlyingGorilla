@@ -146,6 +146,13 @@ public class GorillaData
 		Save();
 	}
 
+	public void SetAuthoritative(int level, int candy)
+	{
+		Level = Mathf.Clamp(level, 0, 100);
+		Candy = Mathf.Max(0, candy);
+		Save();
+	}
+
 	public float LevelUpPercent(bool isRewarded)
 	{
 		float num = 50f / (float)Level + 50f;

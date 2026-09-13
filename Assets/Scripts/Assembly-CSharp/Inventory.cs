@@ -114,14 +114,7 @@ public class Inventory
 		{
 			PlayFabInventory.ConsumeItem(itemInstanceId, delegate
 			{
-				if (cardData.cardId == "gold_x2")
-				{
-					Gold.Earn(Gold.Value);
-				}
-				else if (cardData.cardId == "diamond_x2")
-				{
-					Diamond.Earn(Diamond.Value);
-				}
+				// The v2 consume response already contains the atomically doubled wallet.
 			}, ReportCardError);
 		}
 	}
