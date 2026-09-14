@@ -24,6 +24,7 @@ var (
 	ErrSessionNotFound = errors.New("accounts: session not found")
 	ErrSessionReplayed = errors.New("accounts: refresh token reused")
 	ErrDeviceLinked    = errors.New("accounts: device already linked to another account")
+	ErrInvalidBoard    = errors.New("accounts: invalid leaderboard")
 
 	ErrIdempotencyConflict = errors.New("accounts: idempotency key reused with a different value")
 )
@@ -58,6 +59,14 @@ type Progress struct {
 	SlotMachineLevel int
 	PlayerRank       int
 	ChestProgress    int
+}
+
+// LeaderboardEntry is a ranked account score.
+type LeaderboardEntry struct {
+	AccountID   string
+	DisplayName string
+	Score       int
+	Position    int
 }
 
 type Store struct {
@@ -148,6 +157,50 @@ func (s *Store) ByID(ctx context.Context, accountID string) (Account, error) {
 
 func (s *Store) Progress(ctx context.Context, accountID string) (Progress, error) {
 	return progressWithin(ctx, s.pool, accountID)
+}
+
+// Leaderboard returns validated level progress, or one account's global rank
+// when accountID is non-empty.
+func (s *Store) Leaderboard(ctx context.Context, mode string, class *int, limit, offset int, accountID string) ([]LeaderboardEntry, error) {
+	if (mode != "" && mode != "level") || class != nil {
+		return nil, ErrInvalidBoard
+	}
+
+	query := `WITH ranked AS (
+		SELECT a.id::text AS account_id, a.display_name, p.cleared_level AS score,
+			row_number() OVER (ORDER BY p.cleared_level DESC, a.id) AS position
+		FROM accounts a
+		JOIN progress p ON p.account_id = a.id
+		WHERE a.disabled_at IS NULL AND p.cleared_level > 0
+	)
+	SELECT account_id, display_name, score, position FROM ranked
+	WHERE ($1::uuid IS NULL OR account_id = $1::text)
+	ORDER BY position LIMIT $2 OFFSET $3`
+	rows, err := s.pool.Query(ctx, query, nullableAccountID(accountID), limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("accounts: query leaderboard: %w", err)
+	}
+	defer rows.Close()
+
+	entries := make([]LeaderboardEntry, 0)
+	for rows.Next() {
+		var entry LeaderboardEntry
+		if err := rows.Scan(&entry.AccountID, &entry.DisplayName, &entry.Score, &entry.Position); err != nil {
+			return nil, fmt.Errorf("accounts: scan leaderboard: %w", err)
+		}
+		entries = append(entries, entry)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("accounts: iterate leaderboard: %w", err)
+	}
+	return entries, nil
+}
+
+func nullableAccountID(accountID string) any {
+	if accountID == "" {
+		return nil
+	}
+	return accountID
 }
 
 // rowQuerier lets progress be read from either the pool or an open transaction.

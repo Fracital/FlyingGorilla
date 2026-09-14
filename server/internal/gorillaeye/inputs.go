@@ -23,6 +23,7 @@ const (
 	ReasonConflict       = "segment_conflict"
 	ReasonBudget         = "run_budget_exceeded"
 	ReasonStateLost      = "run_state_lost"
+	ReasonConfigChanged  = "run_config_changed"
 	ReasonBadInputs      = "invalid_inputs"
 )
 

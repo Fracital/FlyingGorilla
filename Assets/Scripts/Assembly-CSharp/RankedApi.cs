@@ -30,20 +30,13 @@ public sealed partial class RankedApi : MonoBehaviour
 	[Serializable] public sealed class ApiError { public string code; public string message; }
 	[Serializable] private sealed class Registration { public string display_name; public string registration_key; }
 	[Serializable] private sealed class Rename { public string display_name; }
-	[Serializable] private sealed class LevelRequest { public int level; }
-	[Serializable] private sealed class EndlessRequest { public int score; public string idempotency_key; }
-		[Serializable] private sealed class SlotRequest { public int level; }
 	[Serializable] private sealed class SavedState
 	{
 		public string registration_key;
 		public string registration_name;
 		public bool registration_name_saved;
 		public string token;
-		public int pending_level;
-		public int pending_endless_score;
-		public string pending_endless_key;
 		public bool pending_inventory_refresh;
-		public int pending_slot_level;
 		public ConsumeRequest pending_consume;
 		public OpenRequest pending_open;
 		public GatchaRequest pending_gatcha;
@@ -121,7 +114,6 @@ public sealed partial class RankedApi : MonoBehaviour
 		if (saved.pending_gatcha != null && (saved.pending_gatcha.count < 1 || string.IsNullOrEmpty(saved.pending_gatcha.idempotency_key))) saved.pending_gatcha = null;
 		if (saved.pending_skin_upgrade != null && string.IsNullOrEmpty(saved.pending_skin_upgrade.idempotency_key)) saved.pending_skin_upgrade = null;
 		if (saved.pending_slot_spin != null && (saved.pending_slot_spin.grade < 0 || string.IsNullOrEmpty(saved.pending_slot_spin.idempotency_key))) saved.pending_slot_spin = null;
-		if (string.IsNullOrEmpty(saved.pending_endless_key)) saved.pending_endless_score = 0;
 	}
 
 	private static string Secret()
@@ -347,8 +339,7 @@ public sealed partial class RankedApi : MonoBehaviour
 
 	private IEnumerator Recover()
 	{
-		// Level, endless, and slot stats all go through the account chain; the
-		// legacy /stats/* routes write to a store nothing reads any more.
+		// Legacy account recovery remains separate from authoritative progress.
 		yield return RefreshPlayer();
 		if (error != null) yield break;
 		if (saved.pending_inventory_refresh)
@@ -387,9 +378,6 @@ public sealed partial class RankedApi : MonoBehaviour
 		string legacyError = error;
 		error = null;
 		yield return EnsureAccountJob();
-		if (error == null) yield return SubmitPendingLevel();
-		if (error == null) yield return SubmitPendingEndless();
-		if (error == null) yield return SubmitPendingSlot();
 		if (error == null) yield return RefreshProgress();
 		// The legacy bbolt chain is no longer required to sign in; surfacing its
 		// failure here reported a working session as a failed login.
@@ -487,52 +475,6 @@ public sealed partial class RankedApi : MonoBehaviour
 		callback?.Invoke(error);
 	}
 
-	public void PostLevelClear(int level)
-	{
-		if (level < 1 || level > 1000000) return;
-		saved.pending_level = Math.Max(saved.pending_level, level);
-		Save();
-		Connect(failure => { if (failure != null) PopupUI.ShowToast("Level stat pending; will retry on connection"); });
-	}
-
-	public void PostSlotLevel(int level)
-	{
-		if (level < 1 || level > 1000000) return;
-		saved.pending_slot_level = Math.Max(saved.pending_slot_level, level);
-		Save();
-		Connect(failure => { if (failure != null) PopupUI.ShowToast("Slot stat pending; will retry on connection"); });
-	}
-
-	private IEnumerator SyncSlot()
-	{
-		if (saved.pending_slot_level <= 0) yield break;
-		int level = saved.pending_slot_level;
-		yield return Request("POST", "/stats/slot", new SlotRequest { level = level });
-		if (error != null) yield break;
-		if (response.player == null || response.player.slot_machine_level < level) { error = "Invalid slot stat acknowledgment"; yield break; }
-		CurrentPlayer = response.player;
-		if (saved.pending_slot_level == level) saved.pending_slot_level = 0;
-		Save();
-	}
-
-	public void PostEndlessScore(int score)
-	{
-		if (score < 0) return;
-		if (string.IsNullOrEmpty(saved.pending_endless_key) || score > saved.pending_endless_score)
-		{
-			try
-			{
-				// A fresh key retires an unacknowledged lower score; the server keeps the best value regardless.
-				string key = Secret();
-				saved.pending_endless_score = score;
-				saved.pending_endless_key = key;
-				Save();
-			}
-			catch (Exception) { PopupUI.ShowToast("Score could not be queued securely"); return; }
-		}
-		Connect(failure => { if (failure != null) PopupUI.ShowToast("Score pending; will retry on connection"); });
-	}
-
 	public void Leaderboard(int limit, int offset, Action<Entry[], string> callback) { Enqueue(LeaderboardJob(limit, offset, callback), failure => callback(new Entry[0], failure)); }
 	private IEnumerator LeaderboardJob(int limit, int offset, Action<Entry[], string> callback)
 	{
@@ -542,9 +484,11 @@ public sealed partial class RankedApi : MonoBehaviour
 	public void Board(string query, int limit, int offset, Action<Entry[], string> callback) { Enqueue(BoardJob(query, limit, offset, callback), failure => callback(new Entry[0], failure)); }
 	private IEnumerator BoardJob(string query, int limit, int offset, Action<Entry[], string> callback)
 	{
-		yield return Request("GET", "/leaderboard?limit=" + Mathf.Clamp(limit, 1, 100) + "&offset=" + Mathf.Max(0, offset) + query, null, false);
-		if (error == null && response.entries == null) error = "Invalid leaderboard response";
-		callback(error == null ? response.entries : new Entry[0], error);
+		string payload = null;
+		yield return AccountRequest("GET", "/leaderboard?limit=" + Mathf.Clamp(limit, 1, 100) + "&offset=" + Mathf.Max(0, offset) + query, null, false, text => payload = text);
+		Response reply = error == null ? ParseResponse(payload) : null;
+		if (error == null && reply?.entries == null) error = "Invalid leaderboard response";
+		callback(error == null ? reply.entries : new Entry[0], error);
 	}
 
 	public void MyRanking(Action<Entry, string> callback) { Enqueue(MyRankingJob(callback), failure => callback(null, failure)); }
@@ -556,9 +500,10 @@ public sealed partial class RankedApi : MonoBehaviour
 	public void MyBoard(string query, Action<Entry, string> callback) { Enqueue(MyBoardJob(query, callback), failure => callback(null, failure)); }
 	private IEnumerator MyBoardJob(string query, Action<Entry, string> callback)
 	{
-		yield return Authenticate();
-		if (error == null) yield return Recover();
-		if (error == null) yield return Request("GET", "/leaderboard/me" + (query.Length == 0 ? "" : "?" + query.TrimStart('&')));
-		callback(error == null ? response.entry : null, error);
+		yield return EnsureAccountJob();
+		string payload = null;
+		if (error == null) yield return AccountRequest("GET", "/leaderboard/me" + (query.Length == 0 ? "" : "?" + query.TrimStart('&')), null, true, text => payload = text);
+		Response reply = error == null ? ParseResponse(payload) : null;
+		callback(error == null ? reply?.entry : null, error);
 	}
 }

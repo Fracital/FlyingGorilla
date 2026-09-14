@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -150,17 +151,19 @@ func (service *RunService) start(writer http.ResponseWriter, request *http.Reque
 		writeError(writer, fault(400, "invalid_level", "level must be between 1 and 1000000"))
 		return
 	}
+	progress, err := service.Auth.Accounts.Progress(ctx, accountID)
+	if err != nil {
+		writeError(writer, storeFault(err))
+		return
+	}
+	if body.Level != progress.ClearedLevel+1 {
+		writeError(writer, fault(409, "invalid_progression", "Only the next uncleared level can start a ranked run"))
+		return
+	}
 
-	// A run left open by an abandoned client must not block the next one. The
-	// only run this can find is the caller's own in this mode, so reclaim it
-	// instead of locking the player out until it expires.
-	if open, err := service.Runs.OpenForAccount(ctx, accountID, body.Mode); err == nil {
-		settled := "abandoned"
-		if time.Now().After(open.ExpiresAt) {
-			settled = "expired"
-		}
-		_ = service.Runs.Settle(ctx, open.ID, settled, "", runs.Reward{})
-		_ = service.Cache.DeleteRunState(ctx, open.ID)
+	if _, err := service.Runs.OpenForAccount(ctx, accountID, body.Mode); err == nil {
+		writeError(writer, runFault(runs.ErrRunOpen))
+		return
 	} else if !errors.Is(err, runs.ErrNotFound) {
 		writeError(writer, err)
 		return
@@ -261,6 +264,12 @@ func (service *RunService) segment(writer http.ResponseWriter, request *http.Req
 		writeError(writer, runFault(runs.ErrNotOpen))
 		return
 	}
+	if !bytes.Equal(record.LevelConfigHash, service.Config.Hash()) {
+		_ = service.Runs.Settle(context.WithoutCancel(ctx), runID, "rejected", gorillaeye.ReasonConfigChanged, runs.Reward{})
+		_ = service.Cache.DeleteRunState(context.WithoutCancel(ctx), runID)
+		writeError(writer, fault(409, gorillaeye.ReasonConfigChanged, "The gameplay configuration changed; start a new run"))
+		return
+	}
 
 	bodyHash := rediscache.SegmentBodyHash(canonicalSegment(body.Index, body.Inputs, body.Final, body.ClientState))
 	if existing, found, err := service.Cache.LoadSegmentReceipt(ctx, runID, body.Index); err != nil {
@@ -303,7 +312,7 @@ func (service *RunService) segment(writer http.ResponseWriter, request *http.Req
 	}
 
 	now := time.Now()
-	elapsed := now.Sub(time.Unix(state.LastSegmentAtUnix, 0))
+	runAge := now.Sub(record.IssuedAt)
 	validator := service.Validator
 	validator.Config = service.Config
 
@@ -323,7 +332,7 @@ func (service *RunService) segment(writer http.ResponseWriter, request *http.Req
 		Inputs:      inputs,
 		ClientState: body.ClientState,
 		Final:       body.Final,
-	}, elapsed, now)
+	}, runAge, now)
 
 	response := map[string]any{
 		"accepted":     verdict.Accepted,

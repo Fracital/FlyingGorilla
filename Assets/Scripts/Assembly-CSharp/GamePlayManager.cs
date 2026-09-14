@@ -210,7 +210,6 @@ public class GamePlayManager : MonoBehaviour
 	public void GameOver()
 	{
 		if (CurrentState == GameState.GameOver || CurrentState == GameState.LevelClear) return;
-		if (attemptLevel == 0 && attemptActive) PlayFabSendScore.PostEndlessModeScore((int)Score.GetScore());
 		InvalidateAttempt();
 		CurrentState = GameState.GameOver;
 		OnGameOver.Invoke();
@@ -256,8 +255,6 @@ public class GamePlayManager : MonoBehaviour
 		MMVibrationManager.Haptic(HapticTypes.Success);
 		if (StageLevel > GetClearedLevel())
 		{
-			// Progress is settled by the server from the validated trace, never locally.
-			PlayFabSendScore.PostLevelModeResult(StageLevel);
 			AnalyticsEvent.LevelComplete("levelMode", StageLevel);
 			FirebaseAnalyticsManager.Instance.LevelModeEnd(StageLevel, 1f);
 		}

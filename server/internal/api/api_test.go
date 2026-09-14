@@ -2,11 +2,9 @@ package api
 
 import (
 	"bytes"
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -17,8 +15,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	bolt "go.etcd.io/bbolt"
 )
 
 type fakeClock struct {
@@ -118,14 +114,6 @@ func (fixture *fixture) register(t *testing.T, name string) RegistrationReply {
 	t.Helper()
 	return unpack[RegistrationReply](t, call(fixture.handler, "POST", "/v1/players", "", map[string]string{"display_name": name, "registration_key": secret(t)}))
 }
-func (fixture *fixture) submitLevel(t *testing.T, token string, level int) StatReply {
-	t.Helper()
-	return unpack[StatReply](t, call(fixture.handler, "POST", "/v1/stats/level", token, map[string]any{"level": level}))
-}
-func (fixture *fixture) submitEndless(t *testing.T, token string, score int, key string) StatReply {
-	t.Helper()
-	return unpack[StatReply](t, call(fixture.handler, "POST", "/v1/stats/endless", token, map[string]any{"score": score, "idempotency_key": key}))
-}
 func (fixture *fixture) me(t *testing.T, token string) MeReply {
 	t.Helper()
 	return unpack[MeReply](t, call(fixture.handler, "GET", "/v1/me", token, nil))
@@ -138,9 +126,6 @@ func TestPersistenceRegistrationAndCredentialSeparation(t *testing.T) {
 	registered := unpack[RegistrationReply](t, call(fixture.handler, "POST", "/v1/players", "", body))
 	if registered.Player.ID == registered.Player.DisplayName || registered.Token == key || !validSecret(registered.Token) {
 		t.Fatal("invalid credential separation")
-	}
-	if reply := fixture.submitLevel(t, registered.Token, 4); reply.Player.ClearedLevel != 4 {
-		t.Fatal(reply)
 	}
 	unpack[map[string]Player](t, call(fixture.handler, "PATCH", "/v1/me", registered.Token, map[string]string{"display_name": "Renamed"}))
 	if err := fixture.store.Close(); err != nil {
@@ -159,64 +144,11 @@ func TestPersistenceRegistrationAndCredentialSeparation(t *testing.T) {
 		t.Fatal("registration retry changed")
 	}
 	me := fixture.me(t, registered.Token)
-	if me.Player.DisplayName != "Renamed" || me.Player.ClearedLevel != 4 {
+	if me.Player.DisplayName != "Renamed" || me.Player.ClearedLevel != 0 {
 		t.Fatal(me)
 	}
 	body["display_name"] = "Different"
 	expectError(t, call(fixture.handler, "POST", "/v1/players", "", body), 409, "idempotency_conflict")
-}
-
-func TestLeaderboardOrderingAndPositionBeyondPage(t *testing.T) {
-	fixture := newFixture(t)
-	for index := 0; index < 105; index++ {
-		player := fixture.register(t, fmt.Sprintf("Player %d", index))
-		fixture.submitLevel(t, player.Token, 2)
-	}
-	low := fixture.register(t, "Low")
-	fixture.submitLevel(t, low.Token, 1)
-	high := fixture.register(t, "High")
-	fixture.submitLevel(t, high.Token, 900)
-	type board struct {
-		Entries []Entry `json:"entries"`
-	}
-	first := unpack[board](t, call(fixture.handler, "GET", "/v1/leaderboard?limit=100&offset=0", "", nil))
-	last := unpack[board](t, call(fixture.handler, "GET", "/v1/leaderboard?limit=100&offset=100", "", nil))
-	entries := append(first.Entries, last.Entries...)
-	if len(first.Entries) != 100 || len(entries) != 107 || entries[0].PlayerID != high.Player.ID || entries[0].Score != 900 {
-		t.Fatal("leaderboard order/page wrong")
-	}
-	if entries[len(entries)-1].PlayerID != low.Player.ID {
-		t.Fatal("lowest score not last")
-	}
-	for index, entry := range entries {
-		if entry.Position != index {
-			t.Fatal("position not zero-based")
-		}
-		if index > 1 && entry.Score == entries[index-1].Score && entry.PlayerID < entries[index-1].PlayerID {
-			t.Fatal("ID tie break unstable")
-		}
-	}
-	lastID := entries[len(entries)-2].PlayerID
-	var lastToken string
-	if err := fixture.store.update(context.Background(), func(tx *bolt.Tx) error {
-		lastToken = secret(t)
-		return tx.Bucket([]byte("tokens")).Put([]byte(digest(lastToken)), []byte(lastID))
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if entry := unpack[map[string]Entry](t, call(fixture.handler, "GET", "/v1/leaderboard/me", lastToken, nil))["entry"]; entry.Position < 100 {
-		t.Fatal("off-page personal position wrong")
-	}
-	unranked := fixture.register(t, "Unranked")
-	if entry := unpack[map[string]*Entry](t, call(fixture.handler, "GET", "/v1/leaderboard/me", unranked.Token, nil))["entry"]; entry != nil {
-		t.Fatal("player without a clear should have no level entry")
-	}
-	response := call(fixture.handler, "GET", "/v1/leaderboard", "", nil)
-	for _, forbidden := range []string{"token", "registration_key", high.Token, low.Token} {
-		if strings.Contains(response.Body.String(), forbidden) {
-			t.Fatal("credential exposed")
-		}
-	}
 }
 
 func TestStrictJSONAndHTTPFailures(t *testing.T) {
@@ -229,21 +161,9 @@ func TestStrictJSONAndHTTPFailures(t *testing.T) {
 	expectError(t, call(fixture.handler, "PATCH", "/v1/me", player.Token, map[string]string{"display_name": "<color=red>x"}), 400, "invalid_display_name")
 	expectError(t, call(fixture.handler, "GET", "/v1/me", "", nil), 401, "unauthorized")
 	expectError(t, call(fixture.handler, "GET", "/v1/me", secret(t), nil), 401, "unauthorized")
-	expectError(t, call(fixture.handler, "POST", "/v1/stats/level", "", map[string]any{"level": 1}), 401, "unauthorized")
-	expectError(t, call(fixture.handler, "POST", "/v1/stats/endless", "", map[string]any{"score": 1, "idempotency_key": "k"}), 401, "unauthorized")
 	expectError(t, call(fixture.handler, "POST", "/v1/players", "", map[string]string{"display_name": "Name", "registration_key": "weak"}), 400, "invalid_registration_key")
-	expectError(t, call(fixture.handler, "POST", "/v1/stats/level", player.Token, `{"level":1.2}`), 400, "invalid_json")
-	for _, level := range []int{0, -1, 1000001} {
-		expectError(t, call(fixture.handler, "POST", "/v1/stats/level", player.Token, map[string]any{"level": level}), 400, "invalid_request")
-	}
-	for _, body := range []map[string]any{{"score": -1, "idempotency_key": "k"}, {"score": 1, "idempotency_key": ""}, {"score": 1, "idempotency_key": strings.Repeat("k", 129)}} {
-		expectError(t, call(fixture.handler, "POST", "/v1/stats/endless", player.Token, body), 400, "invalid_request")
-	}
-	for _, query := range []string{"limit=101", "limit=0", "offset=-1", "limit=x", "limit=1&limit=2", "token=secret"} {
-		expectError(t, call(fixture.handler, "GET", "/v1/leaderboard?"+query, "", nil), 400, "invalid_pagination")
-	}
-	for _, query := range []string{"mode=nope", "mode=slot&class=1", "class=-1", "mode=endless&class=2000"} {
-		expectError(t, call(fixture.handler, "GET", "/v1/leaderboard?"+query, "", nil), 400, "invalid_board")
+	for _, path := range []string{"/v1/stats/level", "/v1/stats/endless", "/v1/stats/slot", "/v1/leaderboard", "/v1/leaderboard/me", "/v1/leaderboard/status"} {
+		expectError(t, call(fixture.handler, "GET", path, "", nil), 404, "not_found")
 	}
 	request := httptest.NewRequest("PATCH", "/v1/me", strings.NewReader(`{"display_name":"a"}`))
 	request.Header.Set("Authorization", "Bearer "+player.Token)
@@ -251,7 +171,6 @@ func TestStrictJSONAndHTTPFailures(t *testing.T) {
 	fixture.handler.ServeHTTP(response, request)
 	expectError(t, response, 415, "unsupported_media_type")
 	expectError(t, call(fixture.handler, "DELETE", "/v1/me", player.Token, nil), 405, "method_not_allowed")
-	expectError(t, call(fixture.handler, "GET", "/v1/stats/level", player.Token, nil), 405, "method_not_allowed")
 	expectError(t, call(fixture.handler, "GET", "/missing", "", nil), 404, "not_found")
 	expectError(t, call(fixture.handler, "POST", "/v1/runs/start", player.Token, "{}"), 404, "not_found")
 	for _, path := range []string{"/healthz", "/readyz"} {
@@ -286,19 +205,11 @@ func TestRateBoundProxyAndTimeoutRollback(t *testing.T) {
 	expectError(t, call(handler, "GET", "/v1/me", player.Token, nil), 429, "rate_limited")
 	handler = NewHandler(fixture.store, HTTPConfig{RequestTimeout: 10 * time.Millisecond})
 	fixture.store.writeGate <- struct{}{}
-	response := call(handler, "POST", "/v1/stats/level", player.Token, map[string]any{"level": 1})
+	response := call(handler, "PATCH", "/v1/me", player.Token, map[string]string{"display_name": "Blocked"})
 	<-fixture.store.writeGate
 	expectError(t, response, 503, "request_timeout")
-	if fixture.me(t, player.Token).Player.ClearedLevel != 0 {
+	if fixture.me(t, player.Token).Player.DisplayName != "Player" {
 		t.Fatal("timed out transaction committed")
-	}
-	canceled, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := fixture.store.SubmitLevel(canceled, player.Player.ID, 1); err == nil {
-		t.Fatal("cancel ignored")
-	}
-	if fixture.me(t, player.Token).Player.ClearedLevel != 0 {
-		t.Fatal("cancelled transaction committed")
 	}
 	fixture.store.Close()
 	fixture.store = nil

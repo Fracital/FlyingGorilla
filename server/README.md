@@ -7,35 +7,33 @@ performed for this change.
 The C# integration in `Assets/Scripts/Assembly-CSharp/RankedApi.cs` is the client
 contract. This directory does not replace or rebuild the Unity client.
 
-## Leaderboard model (faithful to v3.10)
+## Ranked gameplay and leaderboard
 
-The original game had no server-authoritative attempts, run tokens or timers. The
-client plays, then submits a statistic; the service keeps the best value per
-player and ranks on it. This implementation matches that:
+GorillaEye is the only ranked progression path. The server issues a seeded
+challenge for exactly the account's next uncleared level, accepts ordered input
+segments, independently replays movement and collisions, and settles progress
+from server state. Direct statistic submission routes do not exist.
 
-- `POST /v1/stats/level` submits a cleared level (1..1000000). The stored value
-  only advances on a new best.
-- `POST /v1/stats/endless` submits an endless score (0..2147483647) with an
-  idempotency key so a lost response can be retried safely. Reusing a key with a
-  different score returns `409 idempotency_conflict`.
-- `POST /v1/stats/slot` submits the slot machine level.
-- Level ranking is cleared level descending, then player ID for deterministic
-  ties. There is no clear-time component, no ordered-progression enforcement, no
-  run expiry and no import path.
+The only ranked board is `LevelMode`. It reads validated Postgres progress,
+orders cleared level descending with account ID as the deterministic tie break,
+and excludes disabled and uncleared accounts. Endless and slot gameplay remain
+local modes and have no score submission or leaderboard API.
 
-Boards: `LevelMode`, `EndlessModeScore`, `EndlessModeScore{PlayerRank}` (class
-separated) and `SlotMachineLevel`. Class authority stays server side: the class
-board uses the player rank the server has stored.
+Each run is bound to its simulation configuration hash. A configuration change
+rejects an in-flight run instead of replaying it under different rules. Only one
+run may be open per account, nonterminal segments must be full-sized, and pacing
+is checked against cumulative run age. Issuance and settlement are recorded in
+the durable audit log.
 
 "Toucan" is once again only the local level-editor unlock in `SettingView`. It has
 no server meaning and grants no import or progression exception.
 
 ## Earned chest policy (new design, not original balance)
 
-Every five newly accepted statistic submissions on one account grant one
-`chest_0` use. A submission that does not change the stored best value, or that
-replays an already-recorded idempotency key, counts nothing. Legacy records earn
-nothing retroactively and new accounts start at zero.
+Chest acquisition from direct statistic submissions has been removed. Existing
+owned chests and the authorized opening rules remain supported; GorillaEye does
+not grant collectible rewards until collectible generation and collision are
+fully reproduced by the server.
 
 `player.chest_progress` (absent means zero) reports the persisted remainder in
 0..4. On the fifth accepted submission it resets and the reply carries
@@ -60,12 +58,10 @@ table. Without `FG_LOOT_CONFIG`, chests remain owned but cannot be opened.
 | POST `/v1/players/recover` | `display_name`, `registration_key` | `token`, `player` |
 | GET `/v1/me` | — | `player` |
 | PATCH `/v1/me` | `display_name` | `player` |
-| POST `/v1/stats/level` | `level` | `player`, optional `earned_chest` |
-| POST `/v1/stats/endless` | `score`, `idempotency_key` | `player`, optional `earned_chest` |
-| POST `/v1/stats/slot` | `level` | `player` |
-| GET `/v1/leaderboard` | `limit`, `offset`, `mode`, `class` | `entries` |
-| GET `/v1/leaderboard/me` | `mode`, `class` | `entry` |
-| GET `/v1/leaderboard/status` | — | reset window metadata |
+| POST `/v2/runs/start` | `mode: "level"`, `level` | seeded run challenge |
+| POST `/v2/runs/{id}/segments` | `index`, `inputs`, `client_state`, `final` | validation verdict, optional reward |
+| GET `/v2/leaderboard` | `limit`, `offset`, optional `mode=level` | entries |
+| GET `/v2/leaderboard/me` | optional `mode=level` | entry |
 | GET `/v1/inventory` | — | `inventory` |
 | POST `/v1/inventory/consume` | `instance_id`, `idempotency_key` | `consumed` |
 | POST `/v1/inventory/open` | `instance_id`, `key_instance_id`, `idempotency_key` | `container`, `key`, `granted_items`, `inventory` |
@@ -92,10 +88,10 @@ Errors are `{"error":{"code":"...","message":"..."}}` with codes including
 Bodies must be strict JSON. Responses are `no-store`. Requests are rate limited
 per client IP, and `X-Real-IP` is only trusted from `FG_TRUSTED_PROXY`.
 
-The client persists one pending level and one pending endless score with its key,
-replays them on reconnect, and clears them on acknowledgment or on a definitive
-rejection (400/403/404/409/410). Tokens are stored hashed; registration keys make
-account creation idempotent, and `/v1/players/recover` restores a lost token.
+The client persists unsent GorillaEye segments and retries them in order. Tokens
+are stored hashed; registration keys make legacy account creation idempotent,
+while the v2 account system uses short-lived signed access tokens and rotating
+refresh tokens.
 
 ## Configuration
 
@@ -121,12 +117,9 @@ go test ./... -count=1
 CGO_ENABLED=0 go build ./cmd/fg-api
 ```
 
-Unity-side offline checks live in `Assets/Editor/RankedRecoveryChecks.cs`
-(`Tools > Flying Gorilla > Check Ranked Recovery`). They drive the client
-coroutines against synthetic responses with no network access, covering
-registration/recovery, pending level and endless submissions, idempotency-key
-stability, definitive rejections, boards, config, inventory, consumption and
-chest acquisition.
+Unity-side GorillaEye golden replays and ranked recovery checks live under
+`Assets/Editor`. Server tests cover replay parity, malformed and synthetic input,
+cumulative pacing, removed statistic routes, and the Postgres leaderboard.
 
 The Unity Editor blocks plain HTTP by default, so the editor endpoint
 (`FlyingGorilla.RankedApiUrl`, default `http://127.0.0.1:8787/v1`) needs an
@@ -146,13 +139,12 @@ bash deploy/publish-latest.sh --source /path/to/build --host giftshop --deploy -
 
 ## Security and recovery limitations
 
-- Scores and cleared levels are client-reported, exactly as in the original. The
-  service validates ranges, ownership and idempotency; it cannot prove gameplay.
+- GorillaEye proves that submitted inputs produce a valid run under the server
+  simulation. It cannot prove that a human rather than automation produced them.
 - Display names are freely editable and are not identities.
 - Account recovery depends on the locally stored registration key; losing local
   storage without that key loses the account.
 - Original catalog/grants, seasonal rewards, promotions, surveys and trusted
   purchase verification remain unreconstructed and report their limitations
   instead of reporting success.
-- There is no admin role, audit UI, backup rotation, retention/compaction or
-  quota for accumulated accounts and idempotency records.
+- There is no admin role, audit UI, backup rotation, or retention policy.

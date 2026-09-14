@@ -37,32 +37,13 @@ The server persists the card decrement, but the currency effect is a client
 callback and is not atomic with that decrement; an interrupted callback still
 needs reconciliation. This replacement does not redesign that existing economy.
 
-## Gameplay acquisition (new design, not original balance)
-
-The server grants one `chest_0` use for every **five newly accepted statistic
-submissions**, counting both new best level clears (`POST /v1/stats/level`) and
-newly accepted endless scores (`POST /v1/stats/endless`). A submission that does
-not change the stored best value, or that replays an already-recorded
-idempotency key, counts nothing.
-
-Progress is stored on the player in 0..4, with missing legacy fields defaulting to
-zero. New accounts and pre-existing records get no starting chests and earn
-nothing retroactively. No retrospective awards or public grant endpoint are added.
-Progress, inventory and submission receipts commit atomically; duplicates,
-concurrent retries and rollback do not grant twice.
-
-`player.chest_progress` (absent means zero) reports the persisted remainder.
-Optional `earned_chest` on a submission reply reports a one-use grant and its real
-instance ID, not the current stack balance. `GET /inventory` is authoritative. The
-client refreshes the existing inventory view after successful acknowledgment or
-pending reconciliation, persists failed refreshes for retry, and shows a chest
-toast only on first local acknowledgment. No layout changes or new grant UI are
-required.
-
-Elapsed time includes transit and idle/retry delays: it is **not proof of active
 gameplay or survival**. The exact rule and transactional limits are documented in
-[the server README](../README.md#earned-chest-policy-new-design-not-original-balance).
-The full remote catalog and purchase verifier remain unavailable.
+## Gameplay acquisition
+
+Automatic chest acquisition from client-submitted statistics was removed with
+the unvalidated statistic endpoints. There is no public grant endpoint and no
+retrospective award path. Existing inventory remains authoritative, and the full
+remote catalog and purchase verifier remain unavailable.
 
 Acquisition itself is independent of this optional loot config. Without
 `FG_LOOT_CONFIG`, earned chests stay owned but opening remains unavailable. This

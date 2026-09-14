@@ -36,6 +36,7 @@ type Run struct {
 	MaxTicks         int
 	MaxSegments      int
 	SegmentsAccepted int
+	LevelConfigHash  []byte
 	IssuedAt         time.Time
 	ExpiresAt        time.Time
 }
@@ -49,13 +50,13 @@ type Store struct {
 func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
 const runColumns = `id::text, account_id::text, mode, level, state, coalesce(reject_reason, ''),
-	tick_rate, segment_ticks, max_ticks, max_segments, segments_accepted, issued_at, expires_at`
+	tick_rate, segment_ticks, max_ticks, max_segments, segments_accepted, level_config_hash, issued_at, expires_at`
 
 func scanRun(row pgx.Row) (Run, error) {
 	var run Run
 	err := row.Scan(&run.ID, &run.AccountID, &run.Mode, &run.Level, &run.State, &run.RejectReason,
 		&run.TickRate, &run.SegmentTicks, &run.MaxTicks, &run.MaxSegments, &run.SegmentsAccepted,
-		&run.IssuedAt, &run.ExpiresAt)
+		&run.LevelConfigHash, &run.IssuedAt, &run.ExpiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Run{}, ErrNotFound
 	}
@@ -73,7 +74,12 @@ func isUniqueViolation(err error) bool {
 // Issue records a new run. The partial unique index keeps one open run per
 // account per mode, so a client cannot farm several challenges at once.
 func (s *Store) Issue(ctx context.Context, run Run, levelConfigHash []byte) (Run, error) {
-	issued, err := scanRun(s.pool.QueryRow(ctx, `
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Run{}, fmt.Errorf("runs: begin issue: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	issued, err := scanRun(tx.QueryRow(ctx, `
 		INSERT INTO runs (id, account_id, mode, level, state, tick_rate, segment_ticks,
 			max_ticks, max_segments, level_config_hash, expires_at)
 		VALUES ($1, $2, $3, $4, 'issued', $5, $6, $7, $8, $9, $10)
@@ -83,7 +89,18 @@ func (s *Store) Issue(ctx context.Context, run Run, levelConfigHash []byte) (Run
 	if isUniqueViolation(err) {
 		return Run{}, ErrRunOpen
 	}
-	return issued, err
+	if err != nil {
+		return Run{}, err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO audit_log (account_id, event, detail)
+		VALUES ($1, 'run_issued', jsonb_build_object('run_id', $2::text, 'mode', $3::text, 'level', $4::integer))`,
+		issued.AccountID, issued.ID, issued.Mode, issued.Level); err != nil {
+		return Run{}, fmt.Errorf("runs: audit issue: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Run{}, fmt.Errorf("runs: commit issue: %w", err)
+	}
+	return issued, nil
 }
 
 func (s *Store) ByID(ctx context.Context, runID string) (Run, error) {
@@ -168,6 +185,11 @@ func (s *Store) Settle(ctx context.Context, runID, state, reason string, reward 
 				return fmt.Errorf("runs: apply diamond reward: %w", err)
 			}
 		}
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO audit_log (account_id, event, detail)
+		VALUES ($1, 'run_settled', jsonb_build_object('run_id', $2::text, 'state', $3::text, 'reason', nullif($4::text, '')))`,
+		accountID, runID, state, reason); err != nil {
+		return fmt.Errorf("runs: audit settlement: %w", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {

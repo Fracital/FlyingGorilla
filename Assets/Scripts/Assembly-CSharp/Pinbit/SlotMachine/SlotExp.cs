@@ -41,7 +41,6 @@ namespace Pinbit.SlotMachine
 			exp -= 1f;
 			onLevelUp.Invoke(lv);
 			AnalyticsEvent.LevelUp("SlotMachine", lv);
-			PlayFabSendScore.PostSlotMachineLevel(lv);
 		}
 
 		private void Save()

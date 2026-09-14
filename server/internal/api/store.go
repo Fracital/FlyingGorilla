@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	bolt "go.etcd.io/bbolt"
 )
@@ -22,6 +23,18 @@ type Store struct {
 	secret    []byte
 	writeGate chan struct{}
 	now       func() time.Time
+}
+
+func validIdempotency(value string) bool {
+	if len(value) < 1 || len(value) > 128 {
+		return false
+	}
+	for _, char := range value {
+		if char > unicode.MaxASCII || char < 33 || char > 126 {
+			return false
+		}
+	}
+	return true
 }
 
 func Open(path string, now func() time.Time) (*Store, error) {

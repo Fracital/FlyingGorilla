@@ -12,10 +12,9 @@ import (
 // because network stalls are real.
 type Pacing struct {
 	MinRatio float32
-	MaxRatio float32
 }
 
-func DefaultPacing() Pacing { return Pacing{MinRatio: 0.7, MaxRatio: 4.0} }
+func DefaultPacing() Pacing { return Pacing{MinRatio: 0.7} }
 
 // Run is the immutable challenge issued at run start.
 type Run struct {
@@ -63,9 +62,9 @@ func reject(reason string, state sim.State) Verdict {
 }
 
 // Validate advances the run by one segment. `state` is the server's state
-// after the previous accepted segment, and `elapsed` is the wall-clock time
-// since that segment arrived.
-func (validator Validator) Validate(run Run, level sim.Level, state sim.State, segment Segment, elapsed time.Duration, now time.Time) Verdict {
+// after the previous accepted segment, and `runAge` is wall-clock time since
+// the challenge was issued.
+func (validator Validator) Validate(run Run, level sim.Level, state sim.State, segment Segment, runAge time.Duration, now time.Time) Verdict {
 	if now.After(run.ExpiresAt) {
 		return reject(ReasonExpired, state)
 	}
@@ -73,6 +72,9 @@ func (validator Validator) Validate(run Run, level sim.Level, state sim.State, s
 		return reject(ReasonBudget, state)
 	}
 	if len(segment.Inputs) == 0 || len(segment.Inputs) > run.SegmentTicks {
+		return reject(ReasonBadInputs, state)
+	}
+	if !segment.Final && len(segment.Inputs) != run.SegmentTicks {
 		return reject(ReasonBadInputs, state)
 	}
 	if state.Tick+len(segment.Inputs) > run.MaxTicks {
@@ -85,8 +87,8 @@ func (validator Validator) Validate(run Run, level sim.Level, state sim.State, s
 	}
 
 	// Too fast means the client could not have played the ticks it claims.
-	played := time.Duration(float64(len(segment.Inputs)) / float64(run.TickRate) * float64(time.Second))
-	if elapsed < time.Duration(float32(played)*validator.Pacing.MinRatio) {
+	played := time.Duration(float64(state.Tick+len(segment.Inputs)) / float64(run.TickRate) * float64(time.Second))
+	if runAge < time.Duration(float32(played)*validator.Pacing.MinRatio) {
 		return reject(ReasonTooFast, state)
 	}
 

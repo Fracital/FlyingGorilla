@@ -20,10 +20,13 @@ class PublishTests(unittest.TestCase):
 
     def build(self, path=None, content="new"):
         path = path or self.root / "meal"
-        path.mkdir(parents=True)
+        path.mkdir(parents=True, mode=0o755)
+        path.chmod(0o755)
         (path / "index.html").write_text(content)
-        (path / "Build").mkdir()
+        (path / "index.html").chmod(0o644)
+        (path / "Build").mkdir(mode=0o755)
         (path / "Build" / "game.wasm").write_text(content)
+        (path / "Build" / "game.wasm").chmod(0o644)
         return path
 
     def test_direct_and_nested_meal_detection(self):
@@ -202,7 +205,9 @@ class PublishTests(unittest.TestCase):
         database = self.root / "state.db"
         database.write_text("keep database")
         (target / "old-file.js").write_text("old")
+        (target / "old-file.js").chmod(0o644)
         (target / publisher.MARKER).write_text(publisher.MARKER_CONTENT)
+        (target / publisher.MARKER).chmod(0o644)
         staging = self.root / "staging"
         staging.mkdir(mode=0o700)
         upload = staging / "upload-abcdefgh"

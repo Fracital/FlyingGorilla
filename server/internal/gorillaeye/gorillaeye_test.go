@@ -260,6 +260,35 @@ func TestValidateRejectsTooFastSegment(t *testing.T) {
 	}
 }
 
+func TestValidateRejectsShortNonFinalSegment(t *testing.T) {
+	validator := testValidator()
+	run := testRun()
+	level := testLevel(validator.Config)
+	state := sim.NewState(validator.Config, level)
+	inputs := humanInputs(60)
+	segment := Segment{Index: 0, Inputs: inputs, ClientState: sim.Advance(validator.Config, level, state, inputs)}
+
+	verdict := validator.Validate(run, level, state, segment, segmentDuration(run, 60), time.Now())
+	if verdict.Accepted || verdict.Reason != ReasonBadInputs {
+		t.Fatalf("got accepted=%v reason=%s", verdict.Accepted, verdict.Reason)
+	}
+}
+
+func TestValidateUsesCumulativeRunAge(t *testing.T) {
+	validator := testValidator()
+	run := testRun()
+	level := testLevel(validator.Config)
+	state := sim.NewState(validator.Config, level)
+	state.Tick = 300
+	inputs := humanInputs(300)
+	segment := Segment{Index: 1, Inputs: inputs, ClientState: sim.Advance(validator.Config, level, state, inputs)}
+
+	verdict := validator.Validate(run, level, state, segment, segmentDuration(run, 300), time.Now())
+	if verdict.Accepted || verdict.Reason != ReasonTooFast {
+		t.Fatalf("got accepted=%v reason=%s", verdict.Accepted, verdict.Reason)
+	}
+}
+
 // A slow segment alone is not proof of cheating.
 func TestValidateToleratesSlowSegment(t *testing.T) {
 	validator := testValidator()

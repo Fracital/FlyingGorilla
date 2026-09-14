@@ -763,15 +763,6 @@ public static class RankedRecoveryChecks
 			Check(called, "config callback missing");
 			passed++;
 		}
-		using (var test = new Harness(endlessState))
-		{
-			test.Set("draining", true);
-			test.api.PostEndlessScore(7);
-			Check(test.Value("pending_endless_key") == "endless-key" && (int)Field(test.Get("saved"), "pending_endless_score") == 42, "lower score replaced the pending best");
-			test.api.PostEndlessScore(99);
-			Check(test.Value("pending_endless_key") != "endless-key" && (int)Field(test.Get("saved"), "pending_endless_score") == 99, "higher score was not queued with a fresh key");
-			passed++;
-		}
 		using (var test = new Harness(AccountSaved()))
 		{
 			bool called = false;

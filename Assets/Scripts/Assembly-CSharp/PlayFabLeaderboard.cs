@@ -16,11 +16,6 @@ public class PlayFabLeaderboard : MonoBehaviour
 	public static string BoardQuery(string board)
 	{
 		if (board == "LevelMode") return "";
-		if (board == "SlotMachineLevel") return "&mode=slot";
-		if (board == "EndlessModeScore") return "&mode=endless";
-		int rank;
-		if (board != null && board.StartsWith("EndlessModeScore", StringComparison.Ordinal) && int.TryParse(board.Substring(16), out rank) && rank >= 0)
-			return "&mode=endless&class=" + rank;
 		return null;
 	}
 

@@ -177,16 +177,12 @@ func (service *API) serve(writer http.ResponseWriter, request *http.Request) {
 		service.config.Runs.serve(writer, request)
 		return
 	}
-	if path == "/v1/config" || path == "/v1/leaderboard/status" {
+	if path == "/v1/config" {
 		if request.Method != http.MethodGet {
 			methodError(writer, "GET")
 			return
 		}
-		if path == "/v1/config" {
-			writeJSON(writer, 200, map[string]any{"values": reconstructedConfig(), "source": "reconstructed_defaults"})
-		} else {
-			writeJSON(writer, 200, map[string]any{"period": "all_time", "next_reset": nil, "rewards_enabled": false, "rank_promotions_enabled": false, "reason": "Original season schedule, promotion rules and reward grants are unavailable"})
-		}
+		writeJSON(writer, 200, map[string]any{"values": reconstructedConfig(), "source": "reconstructed_defaults"})
 		return
 	}
 	if path == "/v1/title-data" {
@@ -218,30 +214,7 @@ func (service *API) serve(writer http.ResponseWriter, request *http.Request) {
 		writeJSON(writer, 200, reply)
 		return
 	}
-	if path == "/v1/leaderboard" {
-		if request.Method != http.MethodGet {
-			methodError(writer, "GET")
-			return
-		}
-		limit, offset, err := pagination(request)
-		if err != nil {
-			writeError(writer, err)
-			return
-		}
-		mode, class, err := boardQuery(request)
-		if err != nil {
-			writeError(writer, err)
-			return
-		}
-		entries, err := service.store.Board(ctx, mode, class, limit, offset, "")
-		if err != nil {
-			writeError(writer, err)
-			return
-		}
-		writeJSON(writer, 200, map[string]any{"entries": entries})
-		return
-	}
-	if path != "/v1/inventory" && path != "/v1/inventory/consume" && path != "/v1/inventory/open" && path != "/v1/catalog" && path != "/v1/stats/slot" && path != "/v1/stats/level" && path != "/v1/stats/endless" && path != "/v1/me" && path != "/v1/leaderboard/me" {
+	if path != "/v1/inventory" && path != "/v1/inventory/consume" && path != "/v1/inventory/open" && path != "/v1/catalog" && path != "/v1/me" {
 		writeError(writer, fault(404, "not_found", "Route not found"))
 		return
 	}
@@ -357,24 +330,6 @@ func (service *API) serve(writer http.ResponseWriter, request *http.Request) {
 			return
 		}
 		writeJSON(writer, 200, map[string]any{"consumed": reply})
-	case "/v1/stats/slot":
-		if request.Method != http.MethodPost {
-			methodError(writer, "POST")
-			return
-		}
-		var body struct {
-			Level int `json:"level"`
-		}
-		if err := decode(writer, request, &body, "level"); err != nil {
-			writeError(writer, err)
-			return
-		}
-		player, err := service.store.SlotLevel(ctx, id, body.Level)
-		if err != nil {
-			writeError(writer, err)
-			return
-		}
-		writeJSON(writer, 200, map[string]any{"player": player})
 	case "/v1/me":
 		switch request.Method {
 		case http.MethodGet:
@@ -401,63 +356,6 @@ func (service *API) serve(writer http.ResponseWriter, request *http.Request) {
 		default:
 			methodError(writer, "GET, PATCH")
 		}
-	case "/v1/leaderboard/me":
-		if request.Method != http.MethodGet {
-			methodError(writer, "GET")
-			return
-		}
-		mode, class, err := boardQuery(request)
-		if err != nil {
-			writeError(writer, err)
-			return
-		}
-		entries, err := service.store.Board(ctx, mode, class, 1, 0, id)
-		if err != nil {
-			writeError(writer, err)
-			return
-		}
-		if len(entries) != 1 {
-			writeJSON(writer, 200, map[string]any{"entry": nil})
-			return
-		}
-		writeJSON(writer, 200, map[string]any{"entry": entries[0]})
-	case "/v1/stats/level":
-		if request.Method != http.MethodPost {
-			methodError(writer, "POST")
-			return
-		}
-		var body struct {
-			Level int `json:"level"`
-		}
-		if err := decode(writer, request, &body, "level"); err != nil {
-			writeError(writer, err)
-			return
-		}
-		reply, err := service.store.SubmitLevel(ctx, id, body.Level)
-		if err != nil {
-			writeError(writer, err)
-			return
-		}
-		writeJSON(writer, 200, reply)
-	case "/v1/stats/endless":
-		if request.Method != http.MethodPost {
-			methodError(writer, "POST")
-			return
-		}
-		var body struct {
-			Score          int    `json:"score"`
-			IdempotencyKey string `json:"idempotency_key"`
-		}
-		if err := decode(writer, request, &body, "score", "idempotency_key"); err != nil {
-			writeError(writer, err)
-			return
-		}
-		reply, err := service.store.SubmitEndless(ctx, id, body.Score, body.IdempotencyKey)
-		if err != nil {
-			writeError(writer, err)
-			return
-		}
-		writeJSON(writer, 200, reply)
 	default:
 		writeError(writer, fault(404, "not_found", "Route not found"))
 	}

@@ -489,70 +489,6 @@ public sealed partial class RankedApi
 		callback(error == null ? reply : null, error);
 	}
 
-	// The legacy /stats/level writes to bbolt, which /me2 never reads, so clears
-	// have to be submitted through the account system to move real progress.
-	private IEnumerator SubmitPendingLevel()
-	{
-		if (saved.pending_level <= 0) yield break;
-		int level = saved.pending_level;
-		string payload = null;
-		yield return AccountRequest("POST", "/stats/level", new LevelRequest { level = level }, true, text => payload = text);
-		if (error != null)
-		{
-			if (DefinitiveRejection()) { saved.pending_level = 0; Save(); }
-			yield break;
-		}
-		Response reply = ParseResponse(payload);
-		if (reply?.player == null || reply.player.cleared_level < level) { error = "Invalid level stat acknowledgment"; yield break; }
-		CurrentPlayer = reply.player;
-		Inventory.PlayerRank = reply.player.player_rank;
-		saved.server_cleared_level = reply.player.cleared_level;
-		if (saved.pending_level == level) saved.pending_level = 0;
-		Save();
-		NotifyAccountChanged();
-	}
-
-	private IEnumerator SubmitPendingEndless()
-	{
-		if (string.IsNullOrEmpty(saved.pending_endless_key)) yield break;
-		int score = saved.pending_endless_score;
-		string payload = null;
-		yield return AccountRequest("POST", "/stats/endless",
-			new EndlessRequest { score = score, idempotency_key = saved.pending_endless_key }, true, text => payload = text);
-		if (error != null)
-		{
-			if (DefinitiveRejection()) { saved.pending_endless_key = null; saved.pending_endless_score = 0; Save(); }
-			yield break;
-		}
-		Response reply = ParseResponse(payload);
-		if (reply?.player == null || reply.player.endless_best < score) { error = "Invalid endless stat acknowledgment"; yield break; }
-		CurrentPlayer = reply.player;
-		Inventory.PlayerRank = reply.player.player_rank;
-		if (saved.pending_endless_score == score) { saved.pending_endless_key = null; saved.pending_endless_score = 0; }
-		Save();
-		NotifyAccountChanged();
-	}
-
-	private IEnumerator SubmitPendingSlot()
-	{
-		if (saved.pending_slot_level <= 0) yield break;
-		int level = saved.pending_slot_level;
-		string payload = null;
-		yield return AccountRequest("POST", "/stats/slot", new SlotRequest { level = level }, true, text => payload = text);
-		if (error != null)
-		{
-			if (DefinitiveRejection()) { saved.pending_slot_level = 0; Save(); }
-			yield break;
-		}
-		Response reply = ParseResponse(payload);
-		if (reply?.player == null || reply.player.slot_machine_level < level) { error = "Invalid slot stat acknowledgment"; yield break; }
-		CurrentPlayer = reply.player;
-		Inventory.PlayerRank = reply.player.player_rank;
-		if (saved.pending_slot_level == level) saved.pending_slot_level = 0;
-		Save();
-		NotifyAccountChanged();
-	}
-
 	public void Login(string username, string password, Action<string> callback)
 	{
 		Enqueue(LoginJob(username, password, callback), callback);
@@ -573,11 +509,7 @@ public sealed partial class RankedApi
 			{
 				// Signing in adopts a different account, so local progress must not leak across.
 				saved.server_cleared_level = -1;
-				saved.pending_level = 0;
-				saved.pending_endless_score = 0;
-				saved.pending_endless_key = null;
 				saved.pending_inventory_refresh = false;
-				saved.pending_slot_level = 0;
 				saved.pending_consume = null;
 				saved.pending_open = null;
 				saved.pending_gatcha = null;
@@ -791,11 +723,7 @@ public sealed partial class RankedApi
 		saved.username = null;
 		saved.is_anonymous = true;
 		saved.server_cleared_level = 0;
-		saved.pending_level = 0;
-		saved.pending_endless_score = 0;
-		saved.pending_endless_key = null;
 		saved.pending_inventory_refresh = false;
-		saved.pending_slot_level = 0;
 		saved.pending_consume = null;
 		saved.pending_open = null;
 		saved.pending_gatcha = null;
