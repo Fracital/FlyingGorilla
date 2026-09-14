@@ -8,6 +8,7 @@ using UnityEngine.Networking;
 
 public sealed partial class RankedApi : MonoBehaviour
 {
+	private const string InstallNameKey = "FlyingGorilla.InstallName";
 	[Serializable] public sealed class Player { public string id; public string display_name; public int cleared_level; public int player_rank; public int endless_best; public int slot_machine_level; public int chest_progress; }
 	[Serializable] public sealed class Entry { public string player_id; public string display_name; public int score; public int position; }
 	[Serializable] public sealed class ConfigValue { public string key; public string value; }
@@ -52,6 +53,7 @@ public sealed partial class RankedApi : MonoBehaviour
 		public string access_token;
 		public string refresh_token;
 		public string account_id;
+		public string account_created_at;
 		public string username;
 		public bool is_anonymous = true;
 		// Last level the server acknowledged; the menu shows this, never a local guess.
@@ -70,6 +72,7 @@ public sealed partial class RankedApi : MonoBehaviour
 	private string error;
 	private long status;
 	private Response response;
+	private int accountGeneration;
 	public Player CurrentPlayer { get; private set; }
 
 	public static RankedApi Instance
@@ -105,6 +108,13 @@ public sealed partial class RankedApi : MonoBehaviour
 		try { saved = JsonUtility.FromJson<SavedState>(PlayerPrefs.GetString(storageKey, "{}")); }
 		catch (Exception) { saved = null; }
 		if (saved == null) saved = new SavedState();
+		string installName = InstallName();
+		if (!saved.is_anonymous && !string.IsNullOrEmpty(saved.registration_name)) installName = saved.registration_name;
+		if (string.IsNullOrEmpty(Settings.PlayerName) || (saved.is_anonymous && Settings.PlayerName == "Gorilla"))
+		{
+			Settings.PlayerName = installName;
+			Settings.FinishSetting();
+		}
 		if (saved.pending_segments == null) saved.pending_segments = new List<PendingSegment>();
 		if (saved.pending_consume != null && string.IsNullOrEmpty(saved.pending_consume.idempotency_key)) saved.pending_consume = null;
 		if (saved.pending_open != null && string.IsNullOrEmpty(saved.pending_open.idempotency_key)) saved.pending_open = null;
@@ -119,6 +129,27 @@ public sealed partial class RankedApi : MonoBehaviour
 		byte[] bytes = new byte[32];
 		using (RandomNumberGenerator generator = RandomNumberGenerator.Create()) generator.GetBytes(bytes);
 		return BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
+	}
+
+	private string InstallName()
+	{
+		string installName = PlayerPrefs.GetString(InstallNameKey, string.Empty).Trim();
+		if (!IsInstallName(installName))
+		{
+			uint randomValue = Convert.ToUInt32(Secret().Substring(0, 8), 16);
+			installName = "Gorilla" + (randomValue % 10000u).ToString("D4");
+			PlayerPrefs.SetString(InstallNameKey, installName);
+			PlayerPrefs.Save();
+		}
+		return installName;
+	}
+
+	private static bool IsInstallName(string value)
+	{
+		if (string.IsNullOrEmpty(value) || value.Length != 11 || !value.StartsWith("Gorilla", StringComparison.Ordinal)) return false;
+		for (int index = 7; index < value.Length; index++)
+			if (value[index] < '0' || value[index] > '9') return false;
+		return true;
 	}
 
 	private void Save()
@@ -209,8 +240,8 @@ public sealed partial class RankedApi : MonoBehaviour
 	private string LocalName()
 	{
 		string current = (Settings.PlayerName ?? "").Trim();
-		if (current.Length > 0) return current;
-		current = "Gorilla" + UnityEngine.Random.Range(1000, 10000);
+		if (current.Length > 0 && current != "Gorilla") return current;
+		current = InstallName();
 		Settings.PlayerName = current;
 		Settings.FinishSetting();
 		return current;

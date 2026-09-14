@@ -1,11 +1,14 @@
 using MoreMountains.NiceVibrations;
 using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.Events;
 using UnityEngine.UI;
 
-public class SettingView : UIView
+public class SettingView : UIView, IScrollHandler, IBeginDragHandler, IDragHandler, IEndDragHandler
 {
+	private const float MouseWheelSensitivity = 35f;
+
 	public Switch graphicSwitch;
 
 	public Switch vibrationSwitch;
@@ -50,6 +53,58 @@ public class SettingView : UIView
 
 	private TMP_InputField _nameTmp;
 
+	private ScrollRect _settingsScrollRect;
+
+	private GameObject _settingsScrollCapture;
+
+	private void EnsureSettingsScroll()
+	{
+		if (_settingsScrollRect == null) _settingsScrollRect = GetComponentInParent<ScrollRect>(true);
+		if (_settingsScrollRect == null) _settingsScrollRect = GetComponentInChildren<ScrollRect>(true);
+		if (_settingsScrollRect != null) _settingsScrollRect.scrollSensitivity = MouseWheelSensitivity;
+
+		if (_settingsScrollCapture == null)
+		{
+			Transform existing = transform.Find("SettingsScrollCapture");
+			_settingsScrollCapture = existing != null ? existing.gameObject : new GameObject("SettingsScrollCapture", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+		}
+		RectTransform captureRect = _settingsScrollCapture.transform as RectTransform;
+		if (captureRect != null)
+		{
+			captureRect.SetParent(transform, false);
+			captureRect.anchorMin = Vector2.zero;
+			captureRect.anchorMax = Vector2.one;
+			captureRect.offsetMin = Vector2.zero;
+			captureRect.offsetMax = Vector2.zero;
+			captureRect.SetAsFirstSibling();
+		}
+		Image captureImage = _settingsScrollCapture.GetComponent<Image>();
+		captureImage.color = Color.clear;
+		captureImage.raycastTarget = true;
+	}
+
+	public void OnScroll(PointerEventData eventData)
+	{
+		EnsureSettingsScroll();
+		if (_settingsScrollRect != null) _settingsScrollRect.OnScroll(eventData);
+	}
+
+	public void OnBeginDrag(PointerEventData eventData)
+	{
+		EnsureSettingsScroll();
+		if (_settingsScrollRect != null) _settingsScrollRect.OnBeginDrag(eventData);
+	}
+
+	public void OnDrag(PointerEventData eventData)
+	{
+		if (_settingsScrollRect != null) _settingsScrollRect.OnDrag(eventData);
+	}
+
+	public void OnEndDrag(PointerEventData eventData)
+	{
+		if (_settingsScrollRect != null) _settingsScrollRect.OnEndDrag(eventData);
+	}
+
 	private void Start()
 	{
 		tapToMoveSwitch.onValueChanged.AddListener(SetTapToMove);
@@ -60,6 +115,7 @@ public class SettingView : UIView
 
 	private void OnEnable()
 	{
+		EnsureSettingsScroll();
 		tapToMoveSwitch.SetSwitch(Settings.TapToMove);
 		EnsureMouseModeSwitch();
 		if (mouseModeSwitch != null)
@@ -609,15 +665,29 @@ public class SettingView : UIView
 
 	private GameObject _accountRow;
 
+	private Text _accountValueLegacy;
+
+	private TMP_Text _accountValueTmp;
+
 	private void EnsureAccountRows()
 	{
+		Component nameField = (Component)_nameLegacy ?? _nameTmp;
 		if (_accountRowsReady)
 		{
+			if (nameField != null && nameField.transform.parent != null)
+			{
+				nameField.transform.parent.gameObject.SetActive(false);
+			}
 			return;
 		}
 		_accountRowsReady = true;
 		_accountRow = BuildActionRow("AccountRow", "Account", OnAccountRowPressed);
+		if (_accountRow != null) _accountRow.SetActive(true);
 		AccountModalView.Build((Component)_nameLegacy ?? _nameTmp);
+		if (nameField != null && nameField.transform.parent != null)
+		{
+			nameField.transform.parent.gameObject.SetActive(false);
+		}
 		RankedApi.AccountChanged += RefreshAccountRows;
 	}
 
@@ -626,7 +696,8 @@ public class SettingView : UIView
 		RankedApi.AccountChanged -= RefreshAccountRows;
 	}
 
-	// Clones a name row and turns its input into a read-only button face.
+	// Clones the row styling, then removes the editable field entirely. The value
+	// is plain text and the full row is the Account button.
 	private GameObject BuildActionRow(string rowName, string label, UnityEngine.Events.UnityAction onPressed)
 	{
 		Component template = (Component)_nameLegacy ?? _nameTmp;
@@ -649,22 +720,37 @@ public class SettingView : UIView
 			SilenceAllPersistentListeners(legacy);
 			legacy.onEndEdit.RemoveAllListeners();
 			legacy.onValueChanged.RemoveAllListeners();
-			legacy.readOnly = true;
-			legacy.interactable = false;
+			if (legacy.placeholder != null) legacy.placeholder.gameObject.SetActive(false);
+			_accountValueLegacy = legacy.textComponent;
+			if (_accountValueLegacy != null) _accountValueLegacy.raycastTarget = false;
+			Graphic face = legacy.targetGraphic ?? legacy.GetComponent<Graphic>();
+			if (face != null) face.color = Color.white;
+			Object.DestroyImmediate(legacy);
 		}
 		if (tmp != null)
 		{
 			SilenceAllPersistentListeners(tmp);
 			tmp.onEndEdit.RemoveAllListeners();
 			tmp.onValueChanged.RemoveAllListeners();
-			tmp.readOnly = true;
-			tmp.interactable = false;
+			if (tmp.placeholder != null) tmp.placeholder.gameObject.SetActive(false);
+			_accountValueTmp = tmp.textComponent;
+			if (_accountValueTmp != null) _accountValueTmp.raycastTarget = false;
+			Graphic face = tmp.targetGraphic ?? tmp.GetComponent<Graphic>();
+			if (face != null) face.color = Color.white;
+			Object.DestroyImmediate(tmp);
 		}
 
 		Button button = clone.GetComponent<Button>() ?? clone.AddComponent<Button>();
 		SilenceAllPersistentListeners(button);
 		button.onClick.RemoveAllListeners();
 		button.onClick.AddListener(onPressed);
+		Graphic rowFace = inputRoot != null ? inputRoot.GetComponent<Graphic>() : clone.GetComponent<Graphic>();
+		if (rowFace != null)
+		{
+			rowFace.color = Color.white;
+			rowFace.raycastTarget = true;
+			button.targetGraphic = rowFace;
+		}
 		SetRowLabel(clone, inputRoot, label);
 		return clone;
 	}
@@ -688,6 +774,12 @@ public class SettingView : UIView
 		}
 	}
 
+	private void SetAccountValue(string value)
+	{
+		if (_accountValueLegacy != null) _accountValueLegacy.text = value;
+		if (_accountValueTmp != null) _accountValueTmp.text = value;
+	}
+
 	private void RefreshAccountRows()
 	{
 		if (_accountRow == null)
@@ -695,8 +787,9 @@ public class SettingView : UIView
 			return;
 		}
 		RankedApi api = RankedApi.Instance;
-		bool secured = api.IsSecured;
-		SetRowValue(_accountRow, secured ? "@" + api.Username : "Not secured");
+		RankedApi.AccountHubSnapshot account = api.GetAccountHubSnapshot();
+		bool secured = account.is_secured;
+		SetAccountValue(account.display_name);
 		SetRowLabel(_accountRow, null, secured ? "Account" : "Secure account");
 	}
 

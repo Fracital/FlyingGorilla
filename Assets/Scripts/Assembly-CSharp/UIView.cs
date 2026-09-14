@@ -1,8 +1,11 @@
 using DG.Tweening;
 using UnityEngine;
+using UnityEngine.UI;
 
 public class UIView : MonoBehaviour
 {
+	private const float MouseWheelSensitivity = 35f;
+
 	public bool hideOnAwake = true;
 
 	[SerializeField]
@@ -22,6 +25,8 @@ public class UIView : MonoBehaviour
 	protected virtual void Awake()
 	{
 		CacheComponents();
+		ScrollRect[] scrollRects = GetComponentsInChildren<ScrollRect>(true);
+		for (int i = 0; i < scrollRects.Length; i++) scrollRects[i].scrollSensitivity = MouseWheelSensitivity;
 		if (hideOnAwake)
 		{
 			// Alpha-hide too: a nested view whose parent deactivated itself first gets its
@@ -34,6 +39,24 @@ public class UIView : MonoBehaviour
 			gameObject.SetActive(false);
 			isHidden = true;
 		}
+	}
+
+	public void HideImmediately()
+	{
+		CacheComponents();
+		if (canvasGroup)
+		{
+			canvasGroup.DOKill();
+			canvasGroup.alpha = 0f;
+			canvasGroup.interactable = false;
+		}
+		if (content)
+		{
+			content.DOKill();
+			content.anchoredPosition = Vector2.zero;
+		}
+		isHidden = true;
+		gameObject.SetActive(false);
 	}
 
 	private void CacheComponents()

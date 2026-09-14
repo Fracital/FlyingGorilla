@@ -444,6 +444,19 @@ func (s *Store) SetDisplayName(ctx context.Context, accountID, displayName strin
 		 WHERE id = $1 AND disabled_at IS NULL RETURNING `+accountColumns, accountID, displayName))
 }
 
+func (s *Store) SetUsername(ctx context.Context, accountID, username string) (Account, error) {
+	account, err := scanAccount(s.pool.QueryRow(ctx,
+		`UPDATE accounts SET username = $2, updated_at = now()
+		 WHERE id = $1 AND NOT is_anonymous AND disabled_at IS NULL RETURNING `+accountColumns, accountID, username))
+	if isUniqueViolation(err, "accounts_username_key") {
+		return Account{}, ErrUsernameTaken
+	}
+	if errors.Is(err, ErrNotFound) {
+		return Account{}, ErrNotClaimed
+	}
+	return account, err
+}
+
 // LinkDevice attaches another device to an existing account.
 func (s *Store) LinkDevice(ctx context.Context, accountID string, deviceDigest [32]byte) error {
 	_, err := s.pool.Exec(ctx,

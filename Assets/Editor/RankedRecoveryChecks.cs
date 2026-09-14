@@ -3,13 +3,16 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.UI;
 
 public static class RankedRecoveryChecks
 {
 	private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
 	private const BindingFlags AllInstance = PrivateInstance | BindingFlags.Public;
 	private const string OriginalName = "Original registration";
+	private const string InstallNameKey = "FlyingGorilla.InstallName";
 	private static readonly string RegistrationKey = new string('a', 64);
 	private const string Pending = ",\"pending_level\":3,\"pending_endless_score\":42,\"pending_endless_key\":\"pending-key\"";
 	private const string PlayerJson = "{\"id\":\"player-one\",\"display_name\":\"Original registration\"}";
@@ -64,10 +67,10 @@ public static class RankedRecoveryChecks
 		}
 		public void DriveQueued(params Step[] steps)
 		{
-			IEnumerator queued = ((IEnumerable)Get("jobs")).GetEnumerator();
-			Check(queued.MoveNext(), "card caller did not enqueue consumption");
-			IEnumerator routine = (IEnumerator)Field(queued.Current, "routine");
-			Check(!queued.MoveNext(), "card caller enqueued duplicate operations");
+			object queue = Get("jobs");
+			Check((int)queue.GetType().GetProperty("Count").GetValue(queue) == 1, "caller did not enqueue exactly one operation");
+			object job = queue.GetType().GetMethod("Dequeue").Invoke(queue, null);
+			IEnumerator routine = (IEnumerator)Field(job, "routine");
 			DriveRoutine("queued card", routine, steps);
 		}
 		private void DriveRoutine(string method, IEnumerator root, params Step[] steps)
@@ -135,6 +138,19 @@ public static class RankedRecoveryChecks
 	private static string AccountSaved()
 	{
 		return "{\"access_token\":\"test-access\",\"refresh_token\":\"test-refresh\",\"account_id\":\"player-one\",\"is_anonymous\":true}";
+	}
+	private static string SecuredAccountSaved()
+	{
+		return "{\"access_token\":\"test-access\",\"refresh_token\":\"test-refresh\",\"account_id\":\"player-one\",\"account_created_at\":\"2026-09-01T12:00:00Z\",\"registration_name\":\"Original registration\",\"username\":\"gorilla_one\",\"is_anonymous\":false}";
+	}
+	private static string DirtySecuredAccountSaved()
+	{
+		return "{\"access_token\":\"test-access\",\"refresh_token\":\"test-refresh\",\"account_id\":\"player-one\",\"registration_key\":\"" + RegistrationKey
+			+ "\",\"registration_name\":\"Original registration\",\"username\":\"gorilla_one\",\"is_anonymous\":false,\"server_cleared_level\":12"
+			+ ",\"pending_level\":13,\"pending_endless_score\":500,\"pending_endless_key\":\"endless-old\",\"pending_inventory_refresh\":true,\"pending_slot_level\":7"
+			+ ",\"pending_consume\":{\"instance_id\":\"old-item\",\"idempotency_key\":\"consume-old\"},\"pending_open\":{\"instance_id\":\"old-chest\",\"idempotency_key\":\"open-old\"}"
+			+ ",\"pending_gatcha\":{\"count\":1,\"idempotency_key\":\"gatcha-old\"},\"pending_skin_upgrade\":{\"item_id\":2,\"idempotency_key\":\"skin-old\"}"
+			+ ",\"pending_slot_spin\":{\"grade\":2,\"idempotency_key\":\"spin-old\"}}";
 	}
 	private static Step Unauthorized() { return new Step("GET", "/me", 401, failure: "Unauthorized"); }
 	private static Step Recovery() { return new Step("POST", "/players/recover", 200, "{\"token\":\"recovered-token\",\"player\":" + PlayerJson + "}", name: OriginalName); }
@@ -285,6 +301,220 @@ public static class RankedRecoveryChecks
 		return passed;
 	}
 
+	private static int RunAccountManagementChecks()
+	{
+		int passed = 0;
+		string originalName = Settings.PlayerName;
+		string originalDisplayName = PlayfabAuth.DisplayName;
+		bool hadInstallName = PlayerPrefs.HasKey(InstallNameKey);
+		string originalInstallName = PlayerPrefs.GetString(InstallNameKey, string.Empty);
+		PlayerPrefs.DeleteKey(InstallNameKey);
+		try
+		{
+			using (var test = new Harness(SecuredAccountSaved()))
+			{
+				bool called = false;
+				var renamed = new Step("PATCH", "/account", 200,
+					"{\"account\":{\"id\":\"player-one\",\"display_name\":\"New Gorilla\",\"username\":\"gorilla_one\",\"is_anonymous\":false,\"created_at\":\"2026-09-01T12:00:00Z\"}}",
+					name: "New Gorilla");
+				test.DriveWithArgs("RenameAccountJob", new object[] { " New Gorilla ", (Action<string>)(failure => { called = true; Check(failure == null, "account rename failed"); }) }, renamed);
+				RankedApi.AccountHubSnapshot snapshot = test.api.GetAccountHubSnapshot();
+				Check(called && snapshot.display_name == "New Gorilla" && snapshot.created_at == "2026-09-01T12:00:00Z"
+					&& Settings.PlayerName == "New Gorilla" && PlayfabAuth.DisplayName == "New Gorilla", "account rename was not adopted consistently");
+				passed++;
+			}
+			using (var test = new Harness(SecuredAccountSaved()))
+			{
+				bool called = false;
+				var renamed = new Step("PATCH", "/account/username", 200,
+					"{\"account\":{\"id\":\"player-one\",\"display_name\":\"Gorilla\",\"username\":\"new_gorilla\",\"is_anonymous\":false,\"created_at\":\"2026-09-01T12:00:00Z\"}}");
+				test.DriveWithArgs("RenameUsernameJob", new object[] { " New_Gorilla ", (Action<string>)(failure => { called = true; Check(failure == null, "username rename failed"); }) }, renamed);
+				RankedApi.AccountHubSnapshot snapshot = test.api.GetAccountHubSnapshot();
+				Check(called && snapshot.username == "new_gorilla" && test.api.Username == "new_gorilla", "username rename was not adopted consistently");
+				passed++;
+			}
+			using (var test = new Harness(SecuredAccountSaved()))
+			{
+				bool called = false;
+				test.DriveWithArgs("ListAccountSessionsJob", new object[] { (Action<RankedApi.AccountSession[], string>)((sessions, failure) =>
+				{
+					called = true;
+					Check(failure == null && sessions.Length == 2 && sessions[0].current && sessions[0].id == "session-current" && sessions[1].user_agent == "Firefox" && sessions[1].last_seen_at == "2026-09-02T12:00:00Z", "account sessions were not parsed");
+				}) }, new Step("GET", "/account/sessions", 200,
+					"{\"sessions\":[{\"id\":\"session-current\",\"last_seen_at\":\"2026-09-01T12:00:00Z\",\"user_agent\":\"Chrome\",\"current\":true},{\"id\":\"session-other\",\"last_seen_at\":\"2026-09-02T12:00:00Z\",\"user_agent\":\"Firefox\",\"current\":false}]}"));
+				Check(called, "account sessions callback missing");
+				passed++;
+			}
+			using (var test = new Harness(SecuredAccountSaved()))
+			{
+				bool called = false;
+				test.DriveWithArgs("SignOutSessionJob", new object[] { "session-other", false, null, (Action<string>)(failure => { called = true; Check(failure == null, "session sign out failed"); }) },
+					new Step("DELETE", "/account/sessions/session-other", 200, "{\"signed_out\":1}"));
+				Check(called && test.api.HasSession, "remote session sign out cleared the current session");
+				passed++;
+			}
+			using (var test = new Harness(SecuredAccountSaved()))
+			{
+				bool called = false;
+				test.api.SignOutAll(failure => { called = true; Check(failure == null, "sign out all failed"); });
+				Check(!test.api.HasSession && string.IsNullOrEmpty(test.api.AccountId) && string.IsNullOrEmpty(test.api.DeviceKey) && test.api.IsAnonymous, "sign out all was not immediate");
+				test.DriveQueued(
+					new Step("POST", "/auth/logout-all", 200, "{\"signed_out\":2}"));
+				Check(called, "sign out all callback missing");
+				passed++;
+			}
+			using (var test = new Harness(DirtySecuredAccountSaved()))
+			{
+				Inventory.PlayerRank = 9;
+				Inventory.Gold.SetAuthoritative(new GR_InfiniCoin.InfiniCoin(999));
+				Inventory.Diamond.SetAuthoritative(new GR_InfiniCoin.InfiniCoin(88));
+				Inventory.BananaValue.SetAuthoritative(new GR_InfiniCoin.InfiniCoin(77));
+				Inventory.LotteryMachineLevelMax = 7;
+				GamePlayManager.SetClearedLevel(12);
+				PlayFabInventory.PlayFabItemList = new List<PlayFab.ClientModels.ItemInstance> { new PlayFab.ClientModels.ItemInstance { ItemId = "old-card", ItemInstanceId = "old-instance", RemainingUses = 4 } };
+
+				bool signedOut = false;
+				test.api.SignOut(failure => { signedOut = true; Check(failure == null, "sign out failed"); });
+				object cleared = test.Get("saved");
+				string installName = Settings.PlayerName;
+				Check(IsInstallName(installName) && installName != "Gorilla" && installName != "Guest"
+					&& PlayfabAuth.DisplayName == installName && test.api.GetAccountHubSnapshot().display_name == installName,
+					"sign out did not restore a unique install name");
+				typeof(RankedApi).GetMethod("ClearLocalAccount", PrivateInstance).Invoke(test.api, null);
+				Check(Settings.PlayerName == installName && PlayerPrefs.GetString(InstallNameKey) == installName,
+					"repeated sign out changed the install name");
+				Check(!test.api.HasSession && test.api.ServerClearedLevel == 0 && GamePlayManager.GetClearedLevel() == 0, "sign out did not establish immediate level-zero guest progress");
+				Check(Inventory.PlayerRank == -1 && Inventory.Gold.Value.baseValue == 0 && Inventory.Diamond.Value.baseValue == 0 && Inventory.BananaValue.Value.baseValue == 0 && Inventory.LotteryMachineLevelMax == 0, "sign out retained account stats or wallet");
+				Check(PlayFabInventory.PlayFabItemList.Count == 0 && (int)Field(cleared, "pending_level") == 0 && string.IsNullOrEmpty((string)Field(cleared, "pending_endless_key"))
+					&& Field(cleared, "pending_consume") == null && Field(cleared, "pending_open") == null && Field(cleared, "pending_gatcha") == null
+					&& Field(cleared, "pending_skin_upgrade") == null && Field(cleared, "pending_slot_spin") == null, "sign out retained inventory or pending account work");
+				Check(GorillaSkinManager.CheckHaving(0) && GorillaSkinManager.SelectedCharacterId == 0 && GorillaWing.IsHavingWings != null && GorillaWing.IsHavingWings[0], "sign out removed the default cosmetics");
+				test.DriveQueued(new Step("POST", "/auth/logout", 200, "{\"signed_out\":true}"));
+				Check(signedOut, "sign out callback missing");
+
+				bool signedIn = false;
+				test.api.Login("restored", "password", failure => { signedIn = true; Check(failure == null, "restored login failed"); });
+				test.DriveQueued(
+					new Step("POST", "/auth/login", 200, "{\"account\":{\"id\":\"restored-player\",\"display_name\":\"Restored Gorilla\",\"username\":\"restored\",\"is_anonymous\":false},\"tokens\":{\"access_token\":\"restored-access\",\"refresh_token\":\"restored-refresh\"}}"),
+					new Step("GET", "/me", 200, "{\"player\":{\"id\":\"restored-player\",\"display_name\":\"Restored Gorilla\",\"cleared_level\":7,\"player_rank\":2,\"slot_machine_level\":4},\"wallet\":{\"gold\":{\"base\":123,\"k_power\":0},\"diamond\":{\"base\":6,\"k_power\":0},\"banana\":{\"base\":3,\"k_power\":0}},\"skins\":{\"owned\":[{\"kind\":\"gorilla\",\"item_id\":0,\"level\":1,\"candy\":0},{\"kind\":\"wing\",\"item_id\":0,\"level\":1,\"candy\":0}],\"selected_skin_id\":0,\"selected_wing_id\":0},\"inventory\":[{\"item_id\":\"restored-card\",\"instance_id\":\"restored-instance\",\"remaining_uses\":2}]}"));
+				Check(signedIn && test.api.ServerClearedLevel == 7 && GamePlayManager.GetClearedLevel() == 7 && Inventory.PlayerRank == 2 && Inventory.LotteryMachineLevelMax == 4, "login did not restore authoritative progression");
+				Check(test.api.GetAccountHubSnapshot().display_name == "Restored Gorilla" && Settings.PlayerName == "Restored Gorilla", "login did not restore the display name");
+				Check(Inventory.Gold.Value.baseValue == 123 && Inventory.Diamond.Value.baseValue == 6 && Inventory.BananaValue.Value.baseValue == 3
+					&& PlayFabInventory.PlayFabItemList.Count == 1 && PlayFabInventory.PlayFabItemList[0].ItemId == "restored-card", "login did not restore authoritative wallet or inventory");
+				passed++;
+			}
+			using (var test = new Harness(SecuredAccountSaved()))
+			{
+				test.DriveWithArgs("DeleteAccountJob", new object[] { (Action<string>)(failure => Check(failure == null, "account deletion failed")) },
+					new Step("DELETE", "/account", 200, "{\"deleted\":true}"));
+				Check(!test.api.HasSession && string.IsNullOrEmpty(test.api.AccountId) && string.IsNullOrEmpty(test.api.DeviceKey) && test.api.IsAnonymous, "account deletion kept local account state");
+				passed++;
+			}
+		}
+		finally
+		{
+			if (hadInstallName) PlayerPrefs.SetString(InstallNameKey, originalInstallName);
+			else PlayerPrefs.DeleteKey(InstallNameKey);
+			Settings.PlayerName = originalName;
+			Settings.FinishSetting();
+			PlayfabAuth.DisplayName = originalDisplayName;
+		}
+		Debug.Log("Account management transport checks passed: " + passed + "; no network calls.");
+		return passed;
+	}
+
+	private static bool IsInstallName(string value)
+	{
+		if (string.IsNullOrEmpty(value) || value.Length != 11 || !value.StartsWith("Gorilla", StringComparison.Ordinal)) return false;
+		for (int index = 7; index < value.Length; index++)
+			if (value[index] < '0' || value[index] > '9') return false;
+		return true;
+	}
+
+	public static void RunCompleteChecks()
+	{
+		EditorSceneManager.OpenScene("Assets/_Flying Gorilla/_Scenes/Title.unity", OpenSceneMode.Single);
+		RunAccountHubUiChecks();
+		RunAccountManagementChecks();
+		Debug.Log("Complete account hub validation passed");
+	}
+
+	private static void RunAccountHubUiChecks()
+	{
+		PopupUI popup = UnityEngine.Object.FindFirstObjectByType<PopupUI>(FindObjectsInactive.Include);
+		SettingView settings = UnityEngine.Object.FindFirstObjectByType<SettingView>(FindObjectsInactive.Include);
+		Check(popup != null && popup.popUp != null, "Title scene has no popup UI");
+		Check(settings != null, "Title scene has no settings view");
+		Component field = settings.GetComponentInChildren<InputField>(true);
+		if (field == null) field = settings.GetComponentInChildren<TMPro.TMP_InputField>(true);
+		Check(field != null, "settings view has no account field template");
+
+		PropertyInfo instanceProperty = typeof(PopupUI).GetProperty("Instance", BindingFlags.Static | BindingFlags.Public);
+		PopupUI originalPopup = PopupUI.Instance;
+		if (originalPopup == null) instanceProperty.SetValue(null, popup);
+		FieldInfo rankedInstanceField = typeof(RankedApi).GetField("instance", BindingFlags.Static | BindingFlags.NonPublic);
+		RankedApi originalApi = (RankedApi)rankedInstanceField.GetValue(null);
+		GameObject testApiHost = null;
+		if (originalApi == null)
+		{
+			testApiHost = new GameObject("Ranked API (account UI check)");
+			RankedApi testApi = testApiHost.AddComponent<RankedApi>();
+			typeof(RankedApi).GetMethod("Initialize", PrivateInstance).Invoke(testApi, null);
+			rankedInstanceField.SetValue(null, testApi);
+		}
+		AccountModalView modal = null;
+		try
+		{
+			typeof(SettingView).GetMethod("EnsureFrameRateField", PrivateInstance).Invoke(settings, null);
+			typeof(SettingView).GetMethod("EnsureSettingsScroll", PrivateInstance).Invoke(settings, null);
+			ScrollRect settingsScroll = (ScrollRect)typeof(SettingView).GetField("_settingsScrollRect", PrivateInstance).GetValue(settings);
+			Check(settingsScroll != null && settingsScroll.scrollSensitivity == 35f, "settings does not use native mouse-wheel scrolling");
+			GameObject scrollCapture = (GameObject)typeof(SettingView).GetField("_settingsScrollCapture", PrivateInstance).GetValue(settings);
+			RectTransform scrollCaptureRect = scrollCapture != null ? scrollCapture.transform as RectTransform : null;
+			Image scrollCaptureImage = scrollCapture != null ? scrollCapture.GetComponent<Image>() : null;
+			Check(scrollCaptureRect != null && scrollCaptureRect.anchorMin == Vector2.zero && scrollCaptureRect.anchorMax == Vector2.one && scrollCaptureRect.offsetMin == Vector2.zero && scrollCaptureRect.offsetMax == Vector2.zero, "settings scroll capture does not cover the full view");
+			Check(scrollCaptureImage != null && scrollCaptureImage.raycastTarget && scrollCapture.transform.GetSiblingIndex() == 0, "settings scroll capture blocks controls or cannot receive pointer gestures");
+			typeof(SettingView).GetMethod("EnsureAccountRows", PrivateInstance).Invoke(settings, null);
+			GameObject accountRow = (GameObject)typeof(SettingView).GetField("_accountRow", PrivateInstance).GetValue(settings);
+			Check(accountRow != null, "settings account row was not built");
+			Check(accountRow.GetComponentsInChildren<InputField>(true).Length == 0, "settings account row still contains a legacy name input");
+			Check(accountRow.GetComponentsInChildren<TMPro.TMP_InputField>(true).Length == 0, "settings account row still contains a TMP name input");
+			Check(field.transform.parent != null && !field.transform.parent.gameObject.activeSelf, "legacy settings name row is still visible");
+			int accountRows = 0;
+			Transform[] settingChildren = settings.GetComponentsInChildren<Transform>(true);
+			for (int i = 0; i < settingChildren.Length; i++)
+			{
+				if (settingChildren[i].name == "AccountRow") accountRows++;
+			}
+			Check(accountRows == 1, "settings contains duplicate account rows");
+			Button accountButton = accountRow.GetComponent<Button>();
+			Check(accountButton != null && accountButton.onClick.GetPersistentEventCount() == 0, "settings account row is not a runtime button");
+
+			accountButton.onClick.Invoke();
+			modal = AccountModalView.Instance;
+			Check(modal != null && modal.gameObject.activeSelf, "first account-button click did not open the modal");
+			GameObject management = (GameObject)typeof(AccountModalView).GetField("_managementPanel", PrivateInstance).GetValue(modal);
+			Check(management != null && management.transform.childCount == 6, "account management controls are incomplete");
+			Check(management.transform.GetChild(0).name == "EditdisplaynameButton" && management.transform.GetChild(1).name == "EditusernameButton", "identity edit actions are not adjacent in the first row");
+			Check(management.transform.Find("SignoutallButton") == null, "sign out all is still in the account hub");
+			Button sessionsSignOutAll = (Button)typeof(AccountModalView).GetField("_sessionsSignOutAllButton", PrivateInstance).GetValue(modal);
+			Check(sessionsSignOutAll != null && sessionsSignOutAll.transform.GetSiblingIndex() == 0, "sign out all is not above the session list");
+			Check(typeof(AccountModalView).GetField("_usernameRow", PrivateInstance).GetValue(modal) != null, "account username/name row missing");
+			Check(typeof(AccountModalView).GetField("_passwordRow", PrivateInstance).GetValue(modal) != null, "account password row missing");
+			RectTransform container = management.transform.parent as RectTransform;
+			Check(container != null && container.sizeDelta.x >= 440f, "account modal is too narrow for its controls");
+			Check(container != null && container.sizeDelta.y >= 430f, "account modal is too short for its controls");
+		}
+		finally
+		{
+			if (modal != null) UnityEngine.Object.DestroyImmediate(modal.gameObject);
+			rankedInstanceField.SetValue(null, originalApi);
+			if (testApiHost != null) UnityEngine.Object.DestroyImmediate(testApiHost);
+			if (originalPopup == null) instanceProperty.SetValue(null, null);
+		}
+		Debug.Log("Native account hub construction checks passed");
+	}
+
 	[MenuItem("Tools/Flying Gorilla/Check Ranked Recovery")]
 	public static void RunAll()
 	{
@@ -300,7 +530,7 @@ public static class RankedRecoveryChecks
 		var originalWarnings = new HashSet<string>(warned);
 		warned.Add("RemoteConfig");
 		warned.Add("PlayFab:CardOperation");
-		try { RunChecks(); RunChestAcquisitionChecks(); }
+		try { RunChecks(); RunChestAcquisitionChecks(); RunAccountManagementChecks(); }
 		finally { PlayFabInventory.PlayFabItemList = originalItems; PlayFabInventory.OnInventoryUpdated = originalInventoryEvent; Inventory.PlayerRank = originalRank; remoteValues.SetValue(null, originalValues); offline.SetValue(null, originalOffline); warned.Clear(); warned.UnionWith(originalWarnings); }
 	}
 

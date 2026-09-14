@@ -488,6 +488,35 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 			methodError(writer, "GET, PATCH, DELETE")
 		}
 
+	case "/v2/account/username":
+		if request.Method != http.MethodPatch {
+			methodError(writer, "PATCH")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		var body struct {
+			Username string `json:"username"`
+		}
+		if err := decode(writer, request, &body, "username"); err != nil {
+			writeError(writer, err)
+			return
+		}
+		username, err := auth.NormalizeUsername(body.Username)
+		if err != nil {
+			writeError(writer, passwordFault(err))
+			return
+		}
+		account, err := service.Accounts.SetUsername(ctx, principal.AccountID, username)
+		if err != nil {
+			writeError(writer, storeFault(err))
+			return
+		}
+		writeJSON(writer, 200, map[string]any{"account": accountView(account)})
+
 	// The legacy /v1/me is bound to the bbolt token store and cannot validate an
 	// account-system access token; this serves the same shape from Postgres.
 	case "/v2/me":
@@ -1025,11 +1054,12 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 		views := make([]map[string]any, 0, len(sessions))
 		for _, session := range sessions {
 			views = append(views, map[string]any{
-				"id":         session.ID,
-				"issued_at":  session.IssuedAt.UTC().Format(time.RFC3339),
-				"expires_at": session.ExpiresAt.UTC().Format(time.RFC3339),
-				"user_agent": session.UserAgent,
-				"current":    session.ID == principal.SessionID,
+				"id":           session.ID,
+				"issued_at":    session.IssuedAt.UTC().Format(time.RFC3339),
+				"last_seen_at": session.IssuedAt.UTC().Format(time.RFC3339),
+				"expires_at":   session.ExpiresAt.UTC().Format(time.RFC3339),
+				"user_agent":   session.UserAgent,
+				"current":      session.ID == principal.SessionID,
 			})
 		}
 		writeJSON(writer, 200, map[string]any{"sessions": views})

@@ -21,6 +21,8 @@ public sealed partial class RankedApi
 	[Serializable] private sealed class LoginRequest { public string username; public string password; }
 	[Serializable] private sealed class ClaimRequest { public string username; public string password; }
 	[Serializable] private sealed class PasswordRequest { public string current_password; public string new_password; }
+	[Serializable] private sealed class DisplayNameRequest { public string display_name; }
+	[Serializable] private sealed class UsernameRequest { public string username; }
 	[Serializable] private sealed class RefreshRequest { public string refresh_token; }
 	[Serializable] private sealed class RunStartRequest { public string mode; public int level; }
 	[Serializable] private sealed class SkinSelectRequest { public string kind; public int item_id; }
@@ -39,6 +41,7 @@ public sealed partial class RankedApi
 		public string display_name;
 		public string username;
 		public bool is_anonymous;
+		public string created_at;
 	}
 
 	[Serializable] public sealed class AccountResponse
@@ -46,6 +49,42 @@ public sealed partial class RankedApi
 		public Account account;
 		public TokenPair tokens;
 		public ApiError error;
+	}
+
+	[Serializable] public sealed class AccountSession
+	{
+		public string id;
+		public string issued_at;
+		public string last_seen_at;
+		public string expires_at;
+		public string user_agent;
+		public bool current;
+	}
+
+	[Serializable] private sealed class SessionsResponse
+	{
+		public AccountSession[] sessions;
+		public ApiError error;
+	}
+
+	[Serializable] public sealed class AccountHubSnapshot
+	{
+		public string account_id;
+		public string created_at;
+		public string display_name;
+		public string username;
+		public bool is_anonymous;
+		public bool is_secured;
+		public int cleared_level;
+		public int player_rank;
+		public int endless_best;
+		public int slot_machine_level;
+		public int chest_progress;
+		public string gold;
+		public string diamond;
+		public string banana;
+		public int selected_skin_id;
+		public int selected_wing_id;
 	}
 
 	[Serializable] public sealed class RunChallenge
@@ -77,6 +116,7 @@ public sealed partial class RankedApi
 	private const int MaxQueuedSegments = 256;
 
 	public string AccountId => saved?.account_id;
+	public string AccountCreatedAt => saved?.account_created_at;
 	public string Username => saved?.username;
 	public bool IsAnonymous => saved == null || saved.is_anonymous;
 	public bool IsSecured => saved != null && !saved.is_anonymous && !string.IsNullOrEmpty(saved.username);
@@ -84,6 +124,30 @@ public sealed partial class RankedApi
 	// -1 until the server has told us; callers must show a pending state, not zero.
 	public int ServerClearedLevel => saved?.server_cleared_level ?? -1;
 	public string DeviceKey => saved?.registration_key;
+
+	public AccountHubSnapshot GetAccountHubSnapshot()
+	{
+		Player player = CurrentPlayer;
+		return new AccountHubSnapshot
+		{
+			account_id = AccountId ?? string.Empty,
+			created_at = AccountCreatedAt ?? string.Empty,
+			display_name = player?.display_name ?? saved?.registration_name ?? InstallName(),
+			username = Username ?? string.Empty,
+			is_anonymous = IsAnonymous,
+			is_secured = IsSecured,
+			cleared_level = player?.cleared_level ?? ServerClearedLevel,
+			player_rank = player?.player_rank ?? 0,
+			endless_best = player?.endless_best ?? 0,
+			slot_machine_level = player?.slot_machine_level ?? 0,
+			chest_progress = player?.chest_progress ?? 0,
+			gold = Inventory.Gold?.Value?.ToString() ?? "0",
+			diamond = Inventory.Diamond?.Value?.ToString() ?? "0",
+			banana = Inventory.BananaValue?.Value?.ToString() ?? "0",
+			selected_skin_id = GorillaSkinManager.SelectedCharacterId,
+			selected_wing_id = GorillaWing.GetCurrentWingId()
+		};
+	}
 
 	public static event Action AccountChanged;
 
@@ -162,10 +226,13 @@ public sealed partial class RankedApi
 	// refresh-and-retry on 401, then a device-key fallback.
 	private IEnumerator AccountRequest(string method, string path, object body, bool authenticated, Action<string> raw)
 	{
+		int generation = accountGeneration;
 		yield return RawRequest(method, path, body, authenticated, raw);
+		if (generation != accountGeneration) { error = "Account changed"; yield break; }
 		if (error == null || status != 401 || !authenticated) yield break;
 
 		yield return RefreshSession();
+		if (generation != accountGeneration) { error = "Account changed"; yield break; }
 		if (error != null)
 		{
 			// A dead refresh token still leaves the device key, which is enough to
@@ -178,6 +245,7 @@ public sealed partial class RankedApi
 			if (error != null) yield break;
 		}
 		yield return RawRequest(method, path, body, authenticated, raw);
+		if (generation != accountGeneration) error = "Account changed";
 	}
 
 	private IEnumerator RawRequest(string method, string path, object body, bool authenticated, Action<string> raw)
@@ -197,12 +265,15 @@ public sealed partial class RankedApi
 		if (reply?.account != null)
 		{
 			saved.account_id = reply.account.id;
+			saved.account_created_at = reply.account.created_at;
 			saved.username = reply.account.username;
 			saved.is_anonymous = reply.account.is_anonymous;
 			if (!string.IsNullOrEmpty(reply.account.display_name))
 			{
 				saved.registration_name = reply.account.display_name;
 				saved.registration_name_saved = true;
+				Settings.PlayerName = reply.account.display_name;
+				PlayfabAuth.DisplayName = reply.account.display_name;
 			}
 		}
 		Save();
@@ -211,6 +282,7 @@ public sealed partial class RankedApi
 
 	private IEnumerator RefreshSession()
 	{
+		int generation = accountGeneration;
 		if (string.IsNullOrEmpty(saved.refresh_token))
 		{
 			error = "No session to refresh";
@@ -219,6 +291,7 @@ public sealed partial class RankedApi
 		string payload = null;
 		yield return RequestWithToken("POST", "/auth/refresh",
 			new RefreshRequest { refresh_token = saved.refresh_token }, null, text => payload = text);
+		if (generation != accountGeneration) { error = "Account changed"; yield break; }
 		if (error != null)
 		{
 			// A reused or revoked refresh token is dead; keep the device key only.
@@ -240,9 +313,11 @@ public sealed partial class RankedApi
 	private IEnumerator EnsureAccountJob()
 	{
 		if (HasSession) yield break;
+		int generation = accountGeneration;
 		string payload = null;
 		yield return RequestWithToken("POST", "/accounts/anonymous",
 			new AnonymousRequest { device_key = DeviceKeyOrNew() }, null, text => payload = text);
+		if (generation != accountGeneration) { error = "Account changed"; yield break; }
 		if (error != null) yield break;
 		AccountResponse reply = ParseAccount(payload);
 		if (reply?.tokens == null || reply.account == null) { error = "Invalid account response"; yield break; }
@@ -271,9 +346,14 @@ public sealed partial class RankedApi
 		if (reply?.player == null || reply.wallet == null || reply.skins == null) { error = "Invalid progress response"; yield break; }
 		CurrentPlayer = reply.player;
 		Inventory.PlayerRank = reply.player.player_rank;
+		Inventory.LotteryMachineLevelMax = reply.player.slot_machine_level;
+		PlayerPrefs.SetInt("LotteryMachineLevelMax", Inventory.LotteryMachineLevelMax);
 		ApplyWallet(reply.wallet);
 		ApplySkins(reply.skins);
+		PlayFabInventory.ApplyInventorySnapshot(reply.inventory ?? Array.Empty<InventoryItem>());
+		PlayFabInventory.OnInventoryUpdated.Invoke();
 		saved.server_cleared_level = reply.player.cleared_level;
+		GamePlayManager.SetClearedLevel(reply.player.cleared_level);
 		Save();
 		NotifyAccountChanged();
 	}
@@ -480,9 +560,11 @@ public sealed partial class RankedApi
 
 	private IEnumerator LoginJob(string username, string password, Action<string> callback)
 	{
+		int generation = accountGeneration;
 		string payload = null;
 		yield return RequestWithToken("POST", "/auth/login",
 			new LoginRequest { username = username, password = password }, null, text => payload = text);
+		if (generation != accountGeneration) { callback?.Invoke("Account changed"); yield break; }
 		if (error == null)
 		{
 			AccountResponse reply = ParseAccount(payload);
@@ -491,7 +573,18 @@ public sealed partial class RankedApi
 			{
 				// Signing in adopts a different account, so local progress must not leak across.
 				saved.server_cleared_level = -1;
-				saved.pending_segments.Clear();
+				saved.pending_level = 0;
+				saved.pending_endless_score = 0;
+				saved.pending_endless_key = null;
+				saved.pending_inventory_refresh = false;
+				saved.pending_slot_level = 0;
+				saved.pending_consume = null;
+				saved.pending_open = null;
+				saved.pending_gatcha = null;
+				saved.pending_skin_upgrade = null;
+				saved.pending_slot_spin = null;
+				if (saved.pending_segments == null) saved.pending_segments = new List<PendingSegment>();
+				else saved.pending_segments.Clear();
 				AdoptSession(reply);
 			}
 		}
@@ -541,30 +634,199 @@ public sealed partial class RankedApi
 		callback?.Invoke(error);
 	}
 
-	public void SignOut(Action<string> callback)
+	public void RenameAccount(string displayName, Action<string> callback)
 	{
-		Enqueue(SignOutJob(callback), callback);
+		Enqueue(RenameAccountJob(displayName, callback), callback);
 	}
 
-	private IEnumerator SignOutJob(Action<string> callback)
+	private IEnumerator RenameAccountJob(string displayName, Action<string> callback)
 	{
-		if (HasSession)
+		displayName = (displayName ?? string.Empty).Trim();
+		if (displayName.Length < 1 || displayName.Length > 32)
 		{
-			yield return AccountRequest("POST", "/auth/logout", "{}", true, null);
+			callback?.Invoke("Display name must be 1 to 32 characters");
+			yield break;
 		}
-		// Local state is cleared regardless: a failed logout must not strand the user.
+		string payload = null;
+		yield return AccountRequest("PATCH", "/account",
+			new DisplayNameRequest { display_name = displayName }, true, text => payload = text);
+		if (error == null)
+		{
+			AccountResponse reply = ParseAccount(payload);
+			if (reply?.account == null) error = "Invalid account response";
+			else
+			{
+				if (CurrentPlayer != null) CurrentPlayer.display_name = reply.account.display_name;
+				Settings.PlayerName = reply.account.display_name;
+				Settings.FinishSetting();
+				PlayfabAuth.DisplayName = reply.account.display_name;
+				AdoptSession(reply);
+			}
+		}
+		callback?.Invoke(error);
+	}
+
+	public void RenameUsername(string username, Action<string> callback)
+	{
+		Enqueue(RenameUsernameJob(username, callback), callback);
+	}
+
+	private IEnumerator RenameUsernameJob(string username, Action<string> callback)
+	{
+		username = (username ?? string.Empty).Trim().ToLowerInvariant();
+		if (username.Length < 3 || username.Length > 20)
+		{
+			callback?.Invoke("Username must be 3 to 20 characters");
+			yield break;
+		}
+		string payload = null;
+		yield return AccountRequest("PATCH", "/account/username",
+			new UsernameRequest { username = username }, true, text => payload = text);
+		if (error == null)
+		{
+			AccountResponse reply = ParseAccount(payload);
+			if (reply?.account == null) error = "Invalid account response";
+			else AdoptSession(reply);
+		}
+		callback?.Invoke(error);
+	}
+
+	public void ListAccountSessions(Action<AccountSession[], string> callback)
+	{
+		Enqueue(ListAccountSessionsJob(callback), failure => callback(null, failure));
+	}
+
+	private IEnumerator ListAccountSessionsJob(Action<AccountSession[], string> callback)
+	{
+		string payload = null;
+		yield return AccountRequest("GET", "/account/sessions", null, true, text => payload = text);
+		SessionsResponse reply = null;
+		if (error == null)
+		{
+			try { reply = JsonUtility.FromJson<SessionsResponse>(payload); }
+			catch (Exception) { reply = null; }
+			if (reply?.sessions == null) error = "Invalid sessions response";
+		}
+		callback(error == null ? reply.sessions : null, error);
+	}
+
+	public void SignOutSession(string sessionId, bool current, Action<string> callback)
+	{
+		string bearer = current ? saved.access_token : null;
+		if (current) ClearLocalAccount();
+		Enqueue(SignOutSessionJob(sessionId, current, bearer, callback), callback);
+	}
+
+	private IEnumerator SignOutSessionJob(string sessionId, bool current, string bearer, Action<string> callback)
+	{
+		if (string.IsNullOrEmpty(sessionId))
+		{
+			callback?.Invoke("Invalid session");
+			yield break;
+		}
+		if (current)
+		{
+			yield return RequestWithToken("DELETE", "/account/sessions/" + Uri.EscapeDataString(sessionId), null, bearer, null);
+			error = null;
+			callback?.Invoke(null);
+			yield break;
+		}
+		yield return AccountRequest("DELETE", "/account/sessions/" + Uri.EscapeDataString(sessionId), null, true, null);
+		callback?.Invoke(error);
+	}
+
+	public void SignOutAll(Action<string> callback)
+	{
+		string bearer = saved.access_token;
+		ClearLocalAccount();
+		Enqueue(SignOutAllJob(bearer, callback), callback);
+	}
+
+	private IEnumerator SignOutAllJob(string bearer, Action<string> callback)
+	{
+		if (!string.IsNullOrEmpty(bearer)) yield return RequestWithToken("POST", "/auth/logout-all", "{}", bearer, null);
 		error = null;
+		callback?.Invoke(null);
+	}
+
+	public void DeleteAccount(Action<string> callback)
+	{
+		Enqueue(DeleteAccountJob(callback), callback);
+	}
+
+	private IEnumerator DeleteAccountJob(Action<string> callback)
+	{
+		yield return AccountRequest("DELETE", "/account", null, true, null);
+		if (error == null) ClearLocalAccount();
+		callback?.Invoke(error);
+	}
+
+	public void SignOut(Action<string> callback)
+	{
+		string bearer = saved.access_token;
+		ClearLocalAccount();
+		Enqueue(SignOutJob(bearer, callback), callback);
+	}
+
+	private IEnumerator SignOutJob(string bearer, Action<string> callback)
+	{
+		if (!string.IsNullOrEmpty(bearer)) yield return RequestWithToken("POST", "/auth/logout", "{}", bearer, null);
+		// Revocation is best effort; the local session was already destroyed synchronously.
+		error = null;
+		callback?.Invoke(null);
+	}
+
+	private void ClearLocalAccount()
+	{
+		string installName = InstallName();
+		accountGeneration++;
+		saved.registration_key = null;
+		saved.registration_name = installName;
+		saved.registration_name_saved = true;
+		saved.token = null;
 		saved.access_token = null;
 		saved.refresh_token = null;
 		saved.account_id = null;
+		saved.account_created_at = null;
 		saved.username = null;
 		saved.is_anonymous = true;
-		saved.server_cleared_level = -1;
-		saved.pending_segments.Clear();
+		saved.server_cleared_level = 0;
+		saved.pending_level = 0;
+		saved.pending_endless_score = 0;
+		saved.pending_endless_key = null;
+		saved.pending_inventory_refresh = false;
+		saved.pending_slot_level = 0;
+		saved.pending_consume = null;
+		saved.pending_open = null;
+		saved.pending_gatcha = null;
+		saved.pending_skin_upgrade = null;
+		saved.pending_slot_spin = null;
+		if (saved.pending_segments == null) saved.pending_segments = new List<PendingSegment>();
+		else saved.pending_segments.Clear();
 		CurrentPlayer = null;
+		Settings.PlayerName = installName;
+		Settings.FinishSetting();
+		PlayfabAuth.DisplayName = installName;
+		Inventory.PlayerRank = -1;
+		Inventory.Gold.SetAuthoritative(new GR_InfiniCoin.InfiniCoin(0));
+		Inventory.Diamond.SetAuthoritative(new GR_InfiniCoin.InfiniCoin(0));
+		Inventory.BananaValue.SetAuthoritative(new GR_InfiniCoin.InfiniCoin(0));
+		Inventory.LotteryMachineLevelMax = 0;
+		PlayerPrefs.SetInt("LotteryMachineLevelMax", 0);
+		PlayFabInventory.ApplyInventorySnapshot(Array.Empty<InventoryItem>());
+		PlayFabInventory.OnInventoryUpdated.Invoke();
+		SkinItem[] defaults =
+		{
+			new SkinItem { kind = "gorilla", item_id = 0, level = 1, candy = 0 },
+			new SkinItem { kind = "wing", item_id = 0, level = 1, candy = 0 }
+		};
+		GorillaSkinDataController.Instance.ApplyAuthoritative(defaults);
+		GorillaWing.ApplyAuthoritative(defaults, 0);
+		GorillaSkinManager.ChangeSelectedCharacter(0);
+		GamePlayManager.SetClearedLevel(0);
+		GamePlayManager.SetStageLevel(1);
 		Save();
 		NotifyAccountChanged();
-		callback?.Invoke(null);
 	}
 
 	// ---- GorillaEye run transport ----------------------------------------------

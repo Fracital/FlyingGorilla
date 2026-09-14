@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -14,6 +15,16 @@ public class AccountModalView : MonoBehaviour
 		Secured
 	}
 
+	private enum Panel
+	{
+		Overview,
+		Rename,
+		Username,
+		Password,
+		Sessions,
+		Delete
+	}
+
 	public static AccountModalView Instance { get; private set; }
 
 	private PopupView _view;
@@ -26,8 +37,18 @@ public class AccountModalView : MonoBehaviour
 	private Button _signUpButton;
 	private Button _logInButton;
 	private Button _backdrop;
+	private GameObject _managementPanel;
+	private readonly List<Button> _managementButtons = new List<Button>();
+	private GameObject _sessionsPanel;
+	private Transform _sessionsContent;
+	private Button _sessionsSignOutAllButton;
+	private readonly List<Button> _sessionButtons = new List<Button>();
+	private readonly List<GameObject> _sessionRows = new List<GameObject>();
+	private RankedApi.AccountSession[] _sessions;
 	private State _state;
+	private Panel _panel;
 	private string _error;
+	private string _sessionsSummary;
 
 	// Built by cloning the shared popup so the frame, font and palette match the
 	// rest of the game without new scene assets.
@@ -51,14 +72,22 @@ public class AccountModalView : MonoBehaviour
 			DestroyImmediate(clone);
 			return null;
 		}
+		// The source popup is inactive. Force the cloned UIView through Awake now;
+		// otherwise its deferred hideOnAwake runs during the first Show and consumes
+		// the user's first click.
+		view.hideOnAwake = false;
+		clone.SetActive(true);
+		clone.SetActive(false);
 
 		AccountModalView modal = clone.AddComponent<AccountModalView>();
 		modal._view = view;
 		modal.BuildFields(fieldTemplate);
 		modal.BindButtons();
+		modal.BuildManagementPanel();
+		modal.BuildSessionsPanel();
 		modal.BindBackdrop();
 		Instance = modal;
-		view.Hide();
+		view.HideImmediately();
 		return modal;
 	}
 
@@ -85,7 +114,7 @@ public class AccountModalView : MonoBehaviour
 		{
 			return;
 		}
-		container.sizeDelta = new Vector2(container.sizeDelta.x, 360f);
+		container.sizeDelta = new Vector2(440f, 430f);
 
 		RectTransform buttons = buttonGroup as RectTransform;
 		if (buttons != null)
@@ -131,7 +160,7 @@ public class AccountModalView : MonoBehaviour
 			rect.anchorMin = new Vector2(0f, 1f);
 			rect.anchorMax = new Vector2(1f, 1f);
 			rect.pivot = new Vector2(0.5f, 1f);
-			rect.sizeDelta = new Vector2(-40f, 56f);
+				rect.sizeDelta = new Vector2(-40f, 64f);
 			rect.anchoredPosition = new Vector2(0f, -84f);
 		}
 	}
@@ -334,6 +363,159 @@ public class AccountModalView : MonoBehaviour
 		}
 	}
 
+	private void BuildManagementPanel()
+	{
+		if (_signUpButton == null || _signUpButton.transform.parent == null)
+		{
+			return;
+		}
+		RectTransform container = _signUpButton.transform.parent.parent as RectTransform;
+		if (container == null)
+		{
+			return;
+		}
+		GameObject panel = new GameObject("AccountManagement", typeof(RectTransform), typeof(GridLayoutGroup));
+		panel.transform.SetParent(container, false);
+		RectTransform rect = panel.GetComponent<RectTransform>();
+		rect.anchorMin = new Vector2(0f, 0f);
+		rect.anchorMax = new Vector2(1f, 0f);
+		rect.pivot = new Vector2(0.5f, 0f);
+		rect.sizeDelta = new Vector2(-40f, 174f);
+		rect.anchoredPosition = new Vector2(0f, 76f);
+		GridLayoutGroup grid = panel.GetComponent<GridLayoutGroup>();
+		grid.cellSize = new Vector2(195f, 48f);
+		grid.spacing = new Vector2(10f, 10f);
+		grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+		grid.constraintCount = 2;
+		grid.childAlignment = TextAnchor.MiddleCenter;
+		_managementPanel = panel;
+
+		AddManagementButton("Edit display name", OpenRename);
+		AddManagementButton("Edit username", OpenUsername);
+		AddManagementButton("Password", OpenPassword);
+		AddManagementButton("Sessions", LoadSessions);
+		AddManagementButton("Sign out", SignOut);
+		AddManagementButton("Delete account", OpenDelete);
+	}
+
+	private void AddManagementButton(string label, UnityEngine.Events.UnityAction action)
+	{
+		Button button = Instantiate(_signUpButton, _managementPanel.transform);
+		button.gameObject.name = label.Replace(" ", string.Empty) + "Button";
+		SilenceEvents(button);
+		button.onClick.RemoveAllListeners();
+		button.onClick.AddListener(action);
+		SetButtonLabel(button, label);
+		_managementButtons.Add(button);
+	}
+
+	private void BuildSessionsPanel()
+	{
+		if (_managementPanel == null) return;
+		RectTransform managementRect = _managementPanel.transform as RectTransform;
+		GameObject panel = new GameObject("AccountSessions", typeof(RectTransform), typeof(Image), typeof(Mask), typeof(ScrollRect));
+		panel.transform.SetParent(_managementPanel.transform.parent, false);
+		RectTransform rect = panel.GetComponent<RectTransform>();
+		rect.anchorMin = managementRect.anchorMin;
+		rect.anchorMax = managementRect.anchorMax;
+		rect.pivot = managementRect.pivot;
+		rect.sizeDelta = managementRect.sizeDelta;
+		rect.anchoredPosition = managementRect.anchoredPosition;
+		panel.GetComponent<Image>().color = Color.white;
+		panel.GetComponent<Mask>().showMaskGraphic = true;
+
+		GameObject content = new GameObject("Content", typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(ContentSizeFitter));
+		content.transform.SetParent(panel.transform, false);
+		RectTransform contentRect = content.GetComponent<RectTransform>();
+		contentRect.anchorMin = new Vector2(0f, 1f);
+		contentRect.anchorMax = new Vector2(1f, 1f);
+		contentRect.pivot = new Vector2(0.5f, 1f);
+		contentRect.anchoredPosition = Vector2.zero;
+		contentRect.sizeDelta = new Vector2(-12f, 0f);
+		VerticalLayoutGroup layout = content.GetComponent<VerticalLayoutGroup>();
+		layout.spacing = 6f;
+		layout.padding = new RectOffset(6, 6, 6, 6);
+		layout.childControlWidth = true;
+		layout.childForceExpandWidth = true;
+		layout.childControlHeight = true;
+		layout.childForceExpandHeight = false;
+		content.GetComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+		ScrollRect scroll = panel.GetComponent<ScrollRect>();
+		scroll.viewport = rect;
+		scroll.content = contentRect;
+		scroll.horizontal = false;
+		scroll.vertical = true;
+		scroll.scrollSensitivity = 35f;
+		scroll.movementType = ScrollRect.MovementType.Clamped;
+		_sessionsPanel = panel;
+		_sessionsContent = content.transform;
+		_sessionsSignOutAllButton = Instantiate(_signUpButton, _sessionsContent);
+		_sessionsSignOutAllButton.gameObject.name = "SessionsSignOutAllButton";
+		SilenceEvents(_sessionsSignOutAllButton);
+		_sessionsSignOutAllButton.onClick.RemoveAllListeners();
+		_sessionsSignOutAllButton.onClick.AddListener(SignOutAll);
+		SetButtonLabel(_sessionsSignOutAllButton, "Sign out all devices");
+		LayoutElement signOutAllSize = _sessionsSignOutAllButton.GetComponent<LayoutElement>()
+			?? _sessionsSignOutAllButton.gameObject.AddComponent<LayoutElement>();
+		signOutAllSize.preferredHeight = 48f;
+		panel.SetActive(false);
+	}
+
+	private void RebuildSessionRows()
+	{
+		for (int i = 0; i < _sessionRows.Count; i++)
+		{
+			if (_sessionRows[i] != null)
+			{
+				_sessionRows[i].SetActive(false);
+				Destroy(_sessionRows[i]);
+			}
+		}
+		_sessionRows.Clear();
+		_sessionButtons.Clear();
+		if (_sessionsContent == null || _sessions == null) return;
+		for (int i = 0; i < _sessions.Length; i++)
+		{
+			RankedApi.AccountSession session = _sessions[i];
+			GameObject row = new GameObject("SessionRow", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(LayoutElement));
+			row.transform.SetParent(_sessionsContent, false);
+			HorizontalLayoutGroup rowLayout = row.GetComponent<HorizontalLayoutGroup>();
+			rowLayout.spacing = 8f;
+			rowLayout.childAlignment = TextAnchor.MiddleLeft;
+			rowLayout.childControlWidth = true;
+			rowLayout.childForceExpandWidth = false;
+			rowLayout.childControlHeight = true;
+			rowLayout.childForceExpandHeight = true;
+			row.GetComponent<LayoutElement>().preferredHeight = 48f;
+
+			Text sourceLabel = _signUpButton.GetComponentInChildren<Text>(true);
+			Text details = sourceLabel != null ? Instantiate(sourceLabel, row.transform) : null;
+			if (details != null)
+			{
+				details.gameObject.name = "SessionDetails";
+				details.alignment = TextAnchor.MiddleLeft;
+				details.raycastTarget = false;
+				LayoutElement detailsSize = details.GetComponent<LayoutElement>() ?? details.gameObject.AddComponent<LayoutElement>();
+				detailsSize.flexibleWidth = 1f;
+				string lastSeen = string.IsNullOrEmpty(session.last_seen_at) ? session.issued_at : session.last_seen_at;
+				details.text = DeviceType(session.user_agent) + "\nLast seen " + FormatLastSeen(lastSeen);
+			}
+
+			Button button = Instantiate(_signUpButton, row.transform);
+			button.gameObject.name = "SessionLogoutButton";
+			SilenceEvents(button);
+			button.onClick.RemoveAllListeners();
+			button.onClick.AddListener(() => SignOutSession(session));
+			LayoutElement size = button.GetComponent<LayoutElement>() ?? button.gameObject.AddComponent<LayoutElement>();
+			size.preferredHeight = 48f;
+			size.preferredWidth = 92f;
+			SetButtonLabel(button, "Log out");
+			_sessionRows.Add(row);
+			_sessionButtons.Add(button);
+		}
+	}
+
 	private static void SetButtonLabel(Button button, string label)
 	{
 		if (button == null)
@@ -396,10 +578,14 @@ public class AccountModalView : MonoBehaviour
 		ClearFields();
 		RankedApi api = RankedApi.Instance;
 		_state = api.IsSecured ? State.Secured : State.Anonymous;
+		_panel = Panel.Overview;
+		_sessionsSummary = null;
+		_sessions = null;
 		// Password managers cannot see the canvas, so WebGL collects credentials
 		// in the DOM overlay instead of the in-canvas fields.
-		if (_state == State.Anonymous && FgAccountForm.Supported
-			&& FgAccountForm.Open(FgAccountForm.Mode.Create, null, OnOverlaySubmitted, OnOverlayCancelled))
+		if (FgAccountForm.Supported
+			&& FgAccountForm.Open(_state == State.Anonymous ? FgAccountForm.Mode.Create : FgAccountForm.Mode.SignIn,
+				api.Username, OnOverlaySubmitted, OnOverlayCancelled))
 		{
 			return;
 		}
@@ -417,11 +603,9 @@ public class AccountModalView : MonoBehaviour
 				FgAccountForm.Fail(failure);
 				return;
 			}
-			FgAccountForm.Close();
 			_error = null;
 			_state = State.Secured;
-			Refresh();
-			PopupUI.ShowToast(mode == FgAccountForm.Mode.Create ? "Account secured" : "Signed in");
+			FgAccountForm.Refresh(mode == FgAccountForm.Mode.Create ? "Account secured" : "Signed in");
 		};
 		if (mode == FgAccountForm.Mode.Create)
 		{
@@ -450,16 +634,43 @@ public class AccountModalView : MonoBehaviour
 		if (_passwordTmp != null) _passwordTmp.SetTextWithoutNotify(string.Empty);
 	}
 
+	private static void ConfigureField(InputField legacy, TMP_InputField tmp, string placeholder, bool secret, string value)
+	{
+		if (legacy != null)
+		{
+			legacy.contentType = secret ? InputField.ContentType.Password : InputField.ContentType.Standard;
+			legacy.characterLimit = secret ? 128 : 32;
+			legacy.SetTextWithoutNotify(value ?? string.Empty);
+			Text hint = legacy.placeholder as Text;
+			if (hint != null) hint.text = placeholder;
+		}
+		if (tmp != null)
+		{
+			tmp.contentType = secret ? TMP_InputField.ContentType.Password : TMP_InputField.ContentType.Standard;
+			tmp.characterLimit = secret ? 128 : 32;
+			tmp.SetTextWithoutNotify(value ?? string.Empty);
+			TextMeshProUGUI hint = tmp.placeholder as TextMeshProUGUI;
+			if (hint != null) hint.text = placeholder;
+		}
+	}
+
 	private string Read(InputField legacy, TMP_InputField tmp)
 	{
-		if (legacy != null) return (legacy.text ?? string.Empty).Trim();
 		if (tmp != null) return (tmp.text ?? string.Empty).Trim();
+		if (legacy != null) return (legacy.text ?? string.Empty).Trim();
 		return string.Empty;
+	}
+
+	private static string AccountSummary(RankedApi.AccountHubSnapshot account)
+	{
+		string identity = account.is_secured ? "@" + account.username : "Guest account";
+		return account.display_name + "\n" + identity;
 	}
 
 	private void Refresh()
 	{
 		RankedApi api = RankedApi.Instance;
+		RankedApi.AccountHubSnapshot account = api.GetAccountHubSnapshot();
 		bool secured = _state == State.Secured;
 		bool busy = _state == State.Busy;
 
@@ -467,22 +678,73 @@ public class AccountModalView : MonoBehaviour
 		if (string.IsNullOrEmpty(footer))
 		{
 			if (busy) footer = "Working...";
-			else if (secured) footer = "Signed in as @" + api.Username;
-			else footer = "Playing as " + (api.CurrentPlayer != null ? api.CurrentPlayer.display_name : "a guest");
+			else if (_panel == Panel.Sessions && (_sessions == null || _sessions.Length == 0)) footer = _sessionsSummary ?? "No active sessions";
+			else if (_panel == Panel.Sessions) footer = string.Empty;
+			else if (_panel == Panel.Delete) footer = "Delete this account and all server progress? This cannot be undone.";
+			else footer = AccountSummary(account);
 		}
-		_view.SetPopup(secured ? "Account" : "Save your progress", footer);
+		string title = secured ? "Account" : "Save your progress";
+		if (_panel == Panel.Rename) title = "Edit display name";
+		else if (_panel == Panel.Username) title = "Edit username";
+		else if (_panel == Panel.Password) title = "Change password";
+		else if (_panel == Panel.Sessions) title = "Sessions";
+		else if (_panel == Panel.Delete) title = "Delete account";
+		_view.SetPopup(title, footer);
 
-		if (_usernameRow != null) _usernameRow.SetActive(!secured);
-		if (_passwordRow != null) _passwordRow.SetActive(!secured);
+		bool showUsername = !secured || _panel == Panel.Rename || _panel == Panel.Username || _panel == Panel.Password;
+		bool showPassword = !secured || _panel == Panel.Password;
+		if (_usernameRow != null) _usernameRow.SetActive(showUsername);
+		if (_passwordRow != null) _passwordRow.SetActive(showPassword);
+		if (_managementPanel != null) _managementPanel.SetActive(secured && _panel == Panel.Overview);
+		if (_sessionsPanel != null) _sessionsPanel.SetActive(secured && _panel == Panel.Sessions && !busy);
 		if (_usernameLegacy != null) _usernameLegacy.interactable = !busy;
 		if (_usernameTmp != null) _usernameTmp.interactable = !busy;
 		if (_passwordLegacy != null) _passwordLegacy.interactable = !busy;
 		if (_passwordTmp != null) _passwordTmp.interactable = !busy;
 
-		SetButtonLabel(_signUpButton, secured ? "Sign out" : "Sign up");
-		SetButtonLabel(_logInButton, secured ? "Close" : "Log in");
+		if (!secured)
+		{
+			ConfigureField(_usernameLegacy, _usernameTmp, "Username", false, Read(_usernameLegacy, _usernameTmp));
+			ConfigureField(_passwordLegacy, _passwordTmp, "Password", true, Read(_passwordLegacy, _passwordTmp));
+			SetButtonLabel(_signUpButton, "Sign up");
+			SetButtonLabel(_logInButton, "Log in");
+		}
+		else if (_panel == Panel.Overview)
+		{
+			SetButtonLabel(_signUpButton, "Close");
+			SetButtonLabel(_logInButton, "Close");
+		}
+		else if (_panel == Panel.Rename)
+		{
+			SetButtonLabel(_signUpButton, "Save name");
+			SetButtonLabel(_logInButton, "Back");
+		}
+		else if (_panel == Panel.Username)
+		{
+			SetButtonLabel(_signUpButton, "Save username");
+			SetButtonLabel(_logInButton, "Back");
+		}
+		else if (_panel == Panel.Password)
+		{
+			SetButtonLabel(_signUpButton, "Change password");
+			SetButtonLabel(_logInButton, "Back");
+		}
+		else if (_panel == Panel.Sessions)
+		{
+			SetButtonLabel(_signUpButton, "Refresh");
+			SetButtonLabel(_logInButton, "Back");
+		}
+		else
+		{
+			SetButtonLabel(_signUpButton, "Delete permanently");
+			SetButtonLabel(_logInButton, "Keep account");
+		}
 		if (_signUpButton != null) _signUpButton.interactable = !busy;
 		if (_logInButton != null) _logInButton.interactable = !busy;
+		if (_signUpButton != null) _signUpButton.gameObject.SetActive(!secured || _panel != Panel.Overview);
+		for (int i = 0; i < _managementButtons.Count; i++) _managementButtons[i].interactable = !busy;
+		for (int i = 0; i < _sessionButtons.Count; i++) _sessionButtons[i].interactable = !busy;
+		if (_sessionsSignOutAllButton != null) _sessionsSignOutAllButton.interactable = !busy;
 		if (_backdrop != null) _backdrop.interactable = !busy;
 	}
 
@@ -492,7 +754,13 @@ public class AccountModalView : MonoBehaviour
 		{
 			return;
 		}
-		Submit(true);
+		if (_state == State.Anonymous) Submit(true);
+		else if (_panel == Panel.Overview) Close();
+		else if (_panel == Panel.Rename) SaveRename();
+		else if (_panel == Panel.Username) SaveUsername();
+		else if (_panel == Panel.Password) SavePassword();
+		else if (_panel == Panel.Sessions) LoadSessions();
+		else DeletePermanently();
 	}
 
 	private void OnRightPressed()
@@ -503,30 +771,17 @@ public class AccountModalView : MonoBehaviour
 		}
 		if (_state == State.Secured)
 		{
-			Close();
+			if (_panel == Panel.Overview) Close();
+			else OpenOverview();
 			return;
 		}
 		Submit(false);
 	}
 
-	// signUp claims the anonymous account; otherwise the credentials adopt an
-	// existing one. Sign out reuses the left button once secured.
+	// signUp claims the anonymous account; otherwise the credentials adopt an existing one.
 	private void Submit(bool signUp)
 	{
 		RankedApi api = RankedApi.Instance;
-		if (_state == State.Secured)
-		{
-			_state = State.Busy;
-			Refresh();
-			api.SignOut(delegate
-			{
-				_error = null;
-				_state = State.Anonymous;
-				ClearFields();
-				Refresh();
-			});
-			return;
-		}
 
 		string username = Read(_usernameLegacy, _usernameTmp);
 		string password = Read(_passwordLegacy, _passwordTmp);
@@ -563,6 +818,182 @@ public class AccountModalView : MonoBehaviour
 			return;
 		}
 		api.Login(username, password, done);
+	}
+
+	private void OpenOverview()
+	{
+		_panel = Panel.Overview;
+		_error = null;
+		ClearFields();
+		Refresh();
+	}
+
+	private void OpenRename()
+	{
+		_panel = Panel.Rename;
+		_error = null;
+		ConfigureField(_usernameLegacy, _usernameTmp, "Display name", false, RankedApi.Instance.GetAccountHubSnapshot().display_name);
+		Refresh();
+	}
+
+	private void OpenUsername()
+	{
+		_panel = Panel.Username;
+		_error = null;
+		ConfigureField(_usernameLegacy, _usernameTmp, "Username", false, RankedApi.Instance.GetAccountHubSnapshot().username);
+		Refresh();
+	}
+
+	private void OpenPassword()
+	{
+		_panel = Panel.Password;
+		_error = null;
+		ConfigureField(_usernameLegacy, _usernameTmp, "Current password", true, string.Empty);
+		ConfigureField(_passwordLegacy, _passwordTmp, "New password", true, string.Empty);
+		Refresh();
+	}
+
+	private void OpenDelete()
+	{
+		_panel = Panel.Delete;
+		_error = null;
+		Refresh();
+	}
+
+	private void RunSecuredAction(Action<Action<string>> action, string success, bool returnsToOverview)
+	{
+		_state = State.Busy;
+		_error = null;
+		Refresh();
+		action(failure =>
+		{
+			_state = RankedApi.Instance.IsSecured ? State.Secured : State.Anonymous;
+			if (failure != null)
+			{
+				_error = failure;
+				Refresh();
+				return;
+			}
+			if (returnsToOverview) _panel = Panel.Overview;
+			ClearFields();
+			Refresh();
+			if (!string.IsNullOrEmpty(success)) PopupUI.ShowToast(success);
+		});
+	}
+
+	private void SaveRename()
+	{
+		string displayName = Read(_usernameLegacy, _usernameTmp);
+		RunSecuredAction(done => RankedApi.Instance.RenameAccount(displayName, done), "Display name updated", true);
+	}
+
+	private void SaveUsername()
+	{
+		string username = Read(_usernameLegacy, _usernameTmp);
+		RunSecuredAction(done => RankedApi.Instance.RenameUsername(username, done), "Username updated", true);
+	}
+
+	private void SavePassword()
+	{
+		string currentPassword = Read(_usernameLegacy, _usernameTmp);
+		string newPassword = Read(_passwordLegacy, _passwordTmp);
+		if (currentPassword.Length == 0 || newPassword.Length == 0)
+		{
+			_error = "Enter your current and new password";
+			Refresh();
+			return;
+		}
+		RunSecuredAction(done => RankedApi.Instance.ChangePassword(currentPassword, newPassword, done), "Password changed", true);
+	}
+
+	private void LoadSessions()
+	{
+		_panel = Panel.Sessions;
+		_state = State.Busy;
+		_error = null;
+		Refresh();
+		RankedApi.Instance.ListAccountSessions((sessions, failure) =>
+		{
+			_state = State.Secured;
+			if (failure != null)
+			{
+				_error = failure;
+				Refresh();
+				return;
+			}
+			_sessionsSummary = FormatSessions(sessions);
+			_sessions = sessions;
+			RebuildSessionRows();
+			Refresh();
+		});
+	}
+
+	private static string FormatSessions(RankedApi.AccountSession[] sessions)
+	{
+		if (sessions == null || sessions.Length == 0) return "No active sessions";
+		return string.Empty;
+	}
+
+	private static string DeviceType(string userAgent)
+	{
+		string ua = (userAgent ?? string.Empty).ToLowerInvariant();
+		if (ua.Contains("iphone")) return "iPhone";
+		if (ua.Contains("ipad")) return "iPad";
+		if (ua.Contains("android")) return "Android";
+		if (ua.Contains("windows")) return "Windows PC";
+		if (ua.Contains("macintosh") || ua.Contains("mac os")) return "Mac";
+		if (ua.Contains("linux")) return "Linux PC";
+		if (ua.Contains("unityplayer")) return "Game client";
+		return "Browser";
+	}
+
+	private static string FormatLastSeen(string value)
+	{
+		if (DateTime.TryParse(value, out DateTime seen)) return seen.ToLocalTime().ToString("MMM d, yyyy h:mm tt");
+		return "Unknown";
+	}
+
+	private void SignOutSession(RankedApi.AccountSession session)
+	{
+		_state = State.Busy;
+		_error = null;
+		Refresh();
+		RankedApi.Instance.SignOutSession(session.id, session.current, failure =>
+		{
+			if (failure != null)
+			{
+				_state = State.Secured;
+				_error = failure;
+				Refresh();
+				return;
+			}
+			if (session.current)
+			{
+				_state = State.Anonymous;
+				_panel = Panel.Overview;
+				_sessions = null;
+				Refresh();
+				PopupUI.ShowToast("Signed out");
+				return;
+			}
+			PopupUI.ShowToast("Device signed out");
+			LoadSessions();
+		});
+	}
+
+	private void SignOut()
+	{
+		RunSecuredAction(done => RankedApi.Instance.SignOut(done), "Signed out", true);
+	}
+
+	private void SignOutAll()
+	{
+		RunSecuredAction(done => RankedApi.Instance.SignOutAll(done), "Signed out on all devices", true);
+	}
+
+	private void DeletePermanently()
+	{
+		RunSecuredAction(done => RankedApi.Instance.DeleteAccount(done), "Account deleted", true);
 	}
 
 	private void Update()
