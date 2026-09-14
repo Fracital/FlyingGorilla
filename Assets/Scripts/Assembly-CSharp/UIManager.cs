@@ -110,6 +110,11 @@ public class UIManager : MonoBehaviour
 		// Title menu: same action as the level start button.
 		if (GameController.CurrentState == MainState.Title)
 		{
+			SettingView settingView = FindAnyObjectByType<SettingView>();
+			if (settingView != null && settingView.gameObject.activeInHierarchy)
+			{
+				return;
+			}
 			GamePlayManager.SetNextRandomLevel();
 			PrepareLevel();
 		}
