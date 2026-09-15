@@ -26,6 +26,7 @@ public sealed partial class RankedApi
 	[Serializable] private sealed class RefreshRequest { public string refresh_token; }
 	[Serializable] private sealed class RunStartRequest { public string mode; public int level; }
 	[Serializable] private sealed class SkinSelectRequest { public string kind; public int item_id; }
+	[Serializable] private sealed class SkinClaimRequest { public string kind; public int item_id; public string source; public int value; }
 
 	[Serializable] public sealed class TokenPair
 	{
@@ -104,10 +105,18 @@ public sealed partial class RankedApi
 
 	[Serializable] public sealed class SegmentVerdict
 	{
+		[Serializable] public sealed class ServerState
+		{
+			public bool cleared;
+		}
+
 		public bool accepted;
 		public string reason;
 		public int next_index;
 		public bool settled;
+		public ServerState server_state;
+		public Player player;
+		public Wallet wallet;
 		public ApiError error;
 	}
 
@@ -121,6 +130,10 @@ public sealed partial class RankedApi
 	public bool IsAnonymous => saved == null || saved.is_anonymous;
 	public bool IsSecured => saved != null && !saved.is_anonymous && !string.IsNullOrEmpty(saved.username);
 	public bool HasSession => saved != null && !string.IsNullOrEmpty(saved.access_token);
+	public bool RunActive { get; private set; }
+	// True from the moment a clear/death final segment is queued until the server
+	// commits it, so navigation cannot start a new run mid-settlement.
+	public bool SettlementPending { get; private set; }
 	// -1 until the server has told us; callers must show a pending state, not zero.
 	public int ServerClearedLevel => saved?.server_cleared_level ?? -1;
 	public string DeviceKey => saved?.registration_key;
@@ -161,45 +174,7 @@ public sealed partial class RankedApi
 	// so account and run replies can be parsed into their own shapes.
 	private IEnumerator RequestWithToken(string method, string path, object body, string bearer, Action<string> raw)
 	{
-		error = null;
-		response = null;
-		status = 0;
-		UnityEngine.Networking.UnityWebRequest request = null;
-		UnityEngine.Networking.UnityWebRequestAsyncOperation operation = null;
-		try
-		{
-			request = new UnityEngine.Networking.UnityWebRequest(endpointV2 + path, method);
-			request.downloadHandler = new UnityEngine.Networking.DownloadHandlerBuffer();
-			request.timeout = 15;
-			request.redirectLimit = 0;
-			if (body != null)
-			{
-				string json = body is string ? (string)body : JsonUtility.ToJson(body);
-				request.uploadHandler = new UnityEngine.Networking.UploadHandlerRaw(System.Text.Encoding.UTF8.GetBytes(json));
-				request.SetRequestHeader("Content-Type", "application/json");
-			}
-			if (!string.IsNullOrEmpty(bearer)) request.SetRequestHeader("Authorization", "Bearer " + bearer);
-			operation = request.SendWebRequest();
-		}
-		catch (Exception) { error = "Cannot connect to ranked service"; }
-		if (operation != null) yield return operation;
-		if (request == null) yield break;
-		using (request)
-		{
-			if (error != null) yield break;
-			status = request.responseCode;
-			string text = null;
-			try { text = request.downloadHandler.text; }
-			catch (Exception) { text = null; }
-			raw?.Invoke(text);
-			if (request.result != UnityEngine.Networking.UnityWebRequest.Result.Success || status < 200 || status >= 300)
-			{
-				ApiError problem = null;
-				try { problem = ParseResponse(text)?.error; }
-				catch (Exception) { problem = null; }
-				error = problem?.message ?? "Ranked service unavailable";
-			}
-		}
+		yield return SocketRequest(method, path, body, bearer, raw);
 	}
 
 	private string DeviceKeyOrNew()
@@ -312,6 +287,12 @@ public sealed partial class RankedApi
 	// anonymous GorillaNNNN account with no user interaction.
 	private IEnumerator EnsureAccountJob()
 	{
+		// Every queued operation owns its own failure state. A prior chest, slot, or
+		// skin error must never short-circuit the next unrelated operation merely
+		// because the authenticated session can be reused.
+		error = null;
+		response = null;
+		status = 0;
 		if (HasSession) yield break;
 		int generation = accountGeneration;
 		string payload = null;
@@ -339,12 +320,15 @@ public sealed partial class RankedApi
 	// RefreshProgress makes the server the source of truth for the menu level.
 	private IEnumerator RefreshProgress()
 	{
+		yield return MigrateLegacySkinEntitlements();
+		if (error != null) yield break;
 		string payload = null;
 		yield return AccountRequest("GET", "/me", null, true, text => payload = text);
 		if (error != null) yield break;
 		Response reply = ParseResponse(payload);
 		if (reply?.player == null || reply.wallet == null || reply.skins == null) { error = "Invalid progress response"; yield break; }
 		CurrentPlayer = reply.player;
+		RunActive = reply.active_run;
 		Inventory.PlayerRank = reply.player.player_rank;
 		Inventory.LotteryMachineLevelMax = reply.player.slot_machine_level;
 		PlayerPrefs.SetInt("LotteryMachineLevelMax", Inventory.LotteryMachineLevelMax);
@@ -356,6 +340,64 @@ public sealed partial class RankedApi
 		GamePlayManager.SetClearedLevel(reply.player.cleared_level);
 		Save();
 		NotifyAccountChanged();
+	}
+
+	public void RefreshAccountState(Action<string> callback)
+	{
+		Enqueue(RefreshAccountStateJob(callback), callback);
+	}
+
+	private IEnumerator RefreshAccountStateJob(Action<string> callback)
+	{
+		yield return EnsureAccountJob();
+		if (error == null) yield return RefreshProgress();
+		callback?.Invoke(error);
+	}
+
+	private IEnumerator MigrateLegacySkinEntitlements()
+	{
+		string migrationKey = "RankedSkinEntitlementsMigrated:" + (AccountId ?? string.Empty);
+		if (string.IsNullOrEmpty(AccountId) || PlayerPrefs.GetInt(migrationKey, 0) == 1) yield break;
+		GorillaSkinAsset[] assets = GorillaSkinAssets.Instance.gorillaSkinsAsset;
+		foreach (GorillaSkinAsset asset in assets)
+		{
+			if (asset == null || asset.id < 1) continue;
+			GorillaData data = GorillaSkinManager.FindDataById(asset.id);
+			if (data == null || data.Level < 1) continue;
+			string source;
+			int value;
+			switch (asset.getWay)
+			{
+			case GorillaGetWay.RewardedAd:
+				source = "rewarded_ad";
+				value = 0;
+				break;
+			case GorillaGetWay.Level:
+				source = "level";
+				value = GamePlayManager.StageLevel;
+				break;
+			case GorillaGetWay.Score:
+				source = "score";
+				value = Mathf.RoundToInt(Mathf.Max(Score.BestScore, Score.GetScore()));
+				break;
+			default:
+				continue;
+			}
+			string payload = null;
+			yield return AccountRequest("POST", "/skins/claim",
+				new SkinClaimRequest { kind = "gorilla", item_id = asset.id, source = source, value = value }, true, text => payload = text);
+			if (error != null)
+			{
+				bool transient = status == 0 || status >= 500;
+				Debug.LogWarning("Could not migrate gorilla " + asset.id + ": " + error);
+				error = null;
+				response = null;
+				status = 0;
+				if (transient) yield break;
+			}
+		}
+		PlayerPrefs.SetInt(migrationKey, 1);
+		PlayerPrefs.Save();
 	}
 
 	private static void ApplyWallet(Wallet wallet)
@@ -388,6 +430,26 @@ public sealed partial class RankedApi
 		{
 			Response reply = ParseResponse(payload);
 			if (reply?.skins?.owned == null) error = "Invalid skin selection response";
+			else ApplySkins(reply.skins);
+		}
+		callback?.Invoke(error);
+	}
+
+	public void ClaimSkin(string kind, int itemId, string source, int value, Action<string> callback)
+	{
+		Enqueue(ClaimSkinJob(kind, itemId, source, value, callback), callback);
+	}
+
+	private IEnumerator ClaimSkinJob(string kind, int itemId, string source, int value, Action<string> callback)
+	{
+		yield return EnsureAccountJob();
+		string payload = null;
+		if (error == null) yield return AccountRequest("POST", "/skins/claim",
+			new SkinClaimRequest { kind = kind, item_id = itemId, source = source, value = value }, true, text => payload = text);
+		if (error == null)
+		{
+			Response reply = ParseResponse(payload);
+			if (reply?.skins?.owned == null) error = "Invalid skin claim response";
 			else ApplySkins(reply.skins);
 		}
 		callback?.Invoke(error);
@@ -487,6 +549,85 @@ public sealed partial class RankedApi
 		}
 		if (error == null) ApplyWallet(reply.wallet);
 		callback(error == null ? reply : null, error);
+	}
+
+	public void SubmitEndlessScore(int score, Action<string> callback)
+	{
+		Enqueue(SubmitEndlessScoreJob(score, callback), callback);
+	}
+
+	private IEnumerator SubmitEndlessScoreJob(int score, Action<string> callback)
+	{
+		yield return EnsureAccountJob();
+		if (error == null)
+		{
+			string payload = null;
+			yield return AccountRequest("POST", "/stats/endless",
+				new EndlessScoreRequest { score = Mathf.Max(0, score), idempotency_key = Secret() }, true, text => payload = text);
+			if (error == null)
+			{
+				response = ParseResponse(payload);
+				NoteEarnedChest();
+				yield return RefreshProgress();
+			}
+		}
+		callback?.Invoke(error);
+	}
+
+	public void SubmitSlotProgress(int level, Action<string> callback)
+	{
+		Enqueue(SubmitSlotProgressJob(level, callback), callback);
+	}
+
+	// Banana Rush has no validated run, so its pickups are committed here or the
+	// next authoritative wallet refresh erases them.
+	public void ClaimBananaPickups(int bananas, Action<string> callback)
+	{
+		if (bananas <= 0) { callback?.Invoke(null); return; }
+		if (saved.pending_bananas == null)
+		{
+			saved.pending_bananas = new BananaClaimRequest { bananas = Mathf.Clamp(bananas, 1, 100000), idempotency_key = Secret() };
+			Save();
+		}
+		Enqueue(ClaimBananaPickupsJob(callback), callback);
+	}
+
+	private IEnumerator ClaimBananaPickupsJob(Action<string> callback)
+	{
+		yield return EnsureAccountJob();
+		if (error == null && saved.pending_bananas != null)
+		{
+			string payload = null;
+			yield return AccountRequest("POST", "/runs/bananas", saved.pending_bananas, true, text => payload = text);
+			bool definitive = status == 400 || status == 403 || status == 404 || status == 409 || status == 410;
+			if (error == null || definitive)
+			{
+				saved.pending_bananas = null;
+				Save();
+			}
+			if (error == null)
+			{
+				Response reply = ParseResponse(payload);
+				if (reply?.wallet != null)
+				{
+					ApplyWallet(reply.wallet);
+					NotifyAccountChanged();
+				}
+			}
+		}
+		callback?.Invoke(error);
+	}
+
+	private IEnumerator SubmitSlotProgressJob(int level, Action<string> callback)
+	{
+		yield return EnsureAccountJob();
+		if (error == null)
+		{
+			yield return AccountRequest("POST", "/stats/slot",
+				new SlotProgressRequest { level = Mathf.Clamp(level, 0, 100), idempotency_key = Secret() }, true, null);
+			if (error == null) yield return RefreshProgress();
+		}
+		callback?.Invoke(error);
 	}
 
 	public void Login(string username, string password, Action<string> callback)
@@ -767,6 +908,20 @@ public sealed partial class RankedApi
 	private IEnumerator StartRunJob(int level, Action<RunChallenge, string> callback)
 	{
 		yield return EnsureAccountJob();
+		if (error == null)
+		{
+			// A level can be selected while the initial account refresh is still in
+			// flight, leaving StageLevel based on stale local progress. Re-read the
+			// server-owned value immediately before starting and submit only its next
+			// uncleared level. This keeps strict sequential validation without making
+			// the player recover from a client/server cache mismatch manually.
+			yield return RefreshProgress();
+			if (error == null)
+			{
+				level = ServerClearedLevel + 1;
+				GamePlayManager.SetStageLevel(level);
+			}
+		}
 		RunChallenge challenge = null;
 		if (error == null)
 		{
@@ -778,6 +933,10 @@ public sealed partial class RankedApi
 				try { challenge = JsonUtility.FromJson<RunChallenge>(payload); }
 				catch (Exception) { challenge = null; }
 				if (challenge == null || string.IsNullOrEmpty(challenge.run_id)) error = "Invalid run challenge";
+				else
+				{
+					RunActive = false;
+				}
 			}
 		}
 		callback(error == null ? challenge : null, error);
@@ -787,7 +946,12 @@ public sealed partial class RankedApi
 	// tab does not discard play the server has not yet seen.
 	public void QueueSegment(string runId, int index, string inputs, string clientState, bool final)
 	{
-		if (string.IsNullOrEmpty(runId) || string.IsNullOrEmpty(inputs)) return;
+		if (string.IsNullOrEmpty(runId) || (!final && string.IsNullOrEmpty(inputs))) return;
+		if (final)
+		{
+			SettlementPending = true;
+			NotifyAccountChanged();
+		}
 		if (saved.pending_segments.Count >= MaxQueuedSegments)
 		{
 			Debug.LogWarning("GorillaEye segment queue full; dropping run");
@@ -852,9 +1016,31 @@ public sealed partial class RankedApi
 			}
 			if (verdict != null && verdict.settled)
 			{
-				yield return RefreshProgress();
-				if (error != null) break;
+				if (verdict.player != null && !string.IsNullOrEmpty(verdict.player.id))
+				{
+					CurrentPlayer = verdict.player;
+					Inventory.PlayerRank = verdict.player.player_rank;
+					saved.server_cleared_level = verdict.player.cleared_level;
+					GamePlayManager.SetClearedLevel(verdict.player.cleared_level);
+					ApplyWallet(verdict.wallet);
+					Save();
+					NotifyAccountChanged();
+				}
+				else
+				{
+					yield return RefreshProgress();
+					if (error != null) break;
+				}
+				if (verdict.server_state != null && verdict.server_state.cleared)
+				{
+					GamePlayManager.SetStageLevel(ServerClearedLevel + 1);
+				}
 			}
+		}
+		if (SettlementPending && saved.pending_segments.Count == 0)
+		{
+			SettlementPending = false;
+			NotifyAccountChanged();
 		}
 		callback?.Invoke(error);
 	}
@@ -869,5 +1055,9 @@ public sealed partial class RankedApi
 	{
 		if (string.IsNullOrEmpty(reason)) return;
 		if (GorillaEyeRecorder.Instance != null) GorillaEyeRecorder.Instance.OnRejected(reason);
+		// A rejected run is silently discarded otherwise, so a cleared level just
+		// never counts and the player has no idea why.
+		Debug.LogWarning("GorillaEye run rejected: " + reason);
+		if (Application.isPlaying) PopupUI.ShowToast("Run not counted: " + reason);
 	}
 }

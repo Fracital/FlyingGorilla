@@ -21,9 +21,10 @@ type StatReply struct {
 }
 
 type MeReply struct {
-	Player Player          `json:"player"`
-	Wallet *economy.Wallet `json:"wallet,omitempty"`
-	Skins  *skins.State    `json:"skins,omitempty"`
+	Player    Player          `json:"player"`
+	Wallet    *economy.Wallet `json:"wallet,omitempty"`
+	Skins     *skins.State    `json:"skins,omitempty"`
+	ActiveRun bool            `json:"active_run"`
 }
 
 type RegistrationReply struct {

@@ -54,7 +54,7 @@ func TestContainerAtomicHTTPPersistence(t *testing.T) {
 	fixture := newFixture(t)
 	player := fixture.register(t, "Container owner")
 	seedContainer(t, fixture.store, player.Player.ID, 1)
-	fixture.handler = NewHandler(fixture.store, HTTPConfig{Loot: testLoot(t)})
+	fixture.handler = newHTTPTestHandler(fixture.store, HTTPConfig{Loot: testLoot(t)})
 	body := map[string]any{"instance_id": "chest", "key_instance_id": "key", "idempotency_key": "open-once"}
 	first := call(fixture.handler, "POST", "/v1/inventory/open", player.Token, body)
 	reply := unpack[OpenContainerReply](t, first)

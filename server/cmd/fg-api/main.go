@@ -160,11 +160,13 @@ func run() error {
 	}
 	defer store.Close()
 
+	runStore := runs.NewStore(pool)
 	authService := &api.AuthService{
 		Accounts:    accounts.NewStore(pool),
 		Economy:     economy.NewStore(pool),
 		Inventory:   inventory.NewStore(pool),
 		Loot:        lootstore.NewStore(pool),
+		Runs:        runStore,
 		Skins:       skins.NewStore(pool),
 		Slot:        slot.NewStore(pool),
 		Tokens:      auth.NewTokens(tokenConfig, time.Now),
@@ -172,7 +174,7 @@ func run() error {
 		Argon2:      argon2Params,
 	}
 	runService := &api.RunService{
-		Runs:   runs.NewStore(pool),
+		Runs:   runStore,
 		Cache:  cache,
 		Auth:   authService,
 		Config: *simConfig,

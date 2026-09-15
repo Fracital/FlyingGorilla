@@ -194,6 +194,53 @@ func CreditWithin(ctx context.Context, tx txer, accountID, currency string, valu
 	return wallet, nil
 }
 
+// CreditBananaPickupsWithin credits collected bananas at the account's own banana
+// value, which is the same multiplier the client shows while the run is played.
+// coinValueBoost mirrors GorillaSkinManager.GetAbilityRate(CoinValue): zero
+// unless the equipped gorilla's ability is CoinValue, else (power*level+100)/100.
+func coinValueBoost(ctx context.Context, tx txer, accountID string) (float64, error) {
+	var boost float64
+	err := tx.QueryRow(ctx, `SELECT (c.ability_power * o.level + 100) * 0.01
+		FROM progress p
+		JOIN skin_catalog c ON c.kind = 'gorilla' AND c.item_id = p.selected_skin_id
+		JOIN skin_ownership o ON o.account_id = p.account_id AND o.kind = 'gorilla'
+			AND o.item_id = p.selected_skin_id
+		WHERE p.account_id = $1 AND c.ability_type = 3`, accountID).Scan(&boost)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("economy: read coin value boost: %w", err)
+	}
+	if boost < 0 {
+		return 0, nil
+	}
+	return boost, nil
+}
+
+func CreditBananaPickupsWithin(ctx context.Context, tx txer, accountID string, count int) (Wallet, error) {
+	if count <= 0 {
+		return Wallet{}, ErrInvalidRequest
+	}
+	wallet, err := lockedWallet(ctx, tx, accountID)
+	if err != nil {
+		return Wallet{}, err
+	}
+	boost, err := coinValueBoost(ctx, tx, accountID)
+	if err != nil {
+		return Wallet{}, err
+	}
+	gain := normalize(Value{Base: wallet.Banana.Base * float64(count) * (1 + boost), KPower: wallet.Banana.KPower})
+	if gain.Base <= 0 {
+		return wallet, nil
+	}
+	wallet.Gold = add(wallet.Gold, gain)
+	if err := writeValue(ctx, tx, accountID, "gold", wallet.Gold); err != nil {
+		return Wallet{}, err
+	}
+	return wallet, nil
+}
+
 // DebitWithin subtracts a normalized value from a transaction held by the caller.
 func DebitWithin(ctx context.Context, tx txer, accountID, currency string, value Value) (Wallet, error) {
 	if !validCurrency(currency) || !validValue(value) {
@@ -244,6 +291,61 @@ func (s *Store) Credit(ctx context.Context, accountID, currency string, value Va
 	wallet, err := CreditWithin(ctx, tx, accountID, currency, value)
 	if err != nil {
 		return Wallet{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Wallet{}, fmt.Errorf("economy: commit: %w", err)
+	}
+	return wallet, nil
+}
+
+// ClaimBananaPickups credits a finished run's bananas once per idempotency key.
+// Banana Rush has no validated run, so this is its only settlement path.
+func (s *Store) ClaimBananaPickups(ctx context.Context, accountID string, count int, key string) (Wallet, error) {
+	if count <= 0 || count > 100000 || len(key) < 8 || len(key) > 128 {
+		return Wallet{}, ErrInvalidRequest
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Wallet{}, fmt.Errorf("economy: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	hash := sha256.Sum256([]byte(key))
+	var stored []byte
+	err = tx.QueryRow(ctx, `SELECT response FROM idempotency_receipts
+		WHERE account_id = $1 AND scope = 'run/bananas' AND key_hash = $2`, accountID, hash[:]).Scan(&stored)
+	if err == nil {
+		var receipt struct {
+			Count  int     `json:"count"`
+			Wallet *Wallet `json:"wallet"`
+		}
+		if err := json.Unmarshal(stored, &receipt); err != nil {
+			return Wallet{}, fmt.Errorf("economy: decode banana receipt: %w", err)
+		}
+		if receipt.Count != count {
+			return Wallet{}, ErrIdempotencyConflict
+		}
+		if receipt.Wallet == nil {
+			return WalletWithin(ctx, tx, accountID)
+		}
+		return *receipt.Wallet, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return Wallet{}, fmt.Errorf("economy: read banana receipt: %w", err)
+	}
+	if _, err := CreditBananaPickupsWithin(ctx, tx, accountID, count); err != nil {
+		return Wallet{}, err
+	}
+	wallet, err := WalletWithin(ctx, tx, accountID)
+	if err != nil {
+		return Wallet{}, err
+	}
+	receipt, _ := json.Marshal(struct {
+		Count  int    `json:"count"`
+		Wallet Wallet `json:"wallet"`
+	}{count, wallet})
+	if _, err := tx.Exec(ctx, `INSERT INTO idempotency_receipts (account_id, scope, key_hash, response)
+		VALUES ($1, 'run/bananas', $2, $3)`, accountID, hash[:], receipt); err != nil {
+		return Wallet{}, fmt.Errorf("economy: write banana receipt: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Wallet{}, fmt.Errorf("economy: commit: %w", err)

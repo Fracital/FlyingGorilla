@@ -68,6 +68,7 @@ table. Without `FG_LOOT_CONFIG`, chests remain owned but cannot be opened.
 | GET `/v1/catalog` | — | `503 catalog_unavailable` |
 | GET `/v1/config` | — | `source`, `values` |
 | GET `/v1/title-data` | — | `config` |
+| GET `/socket` | WebSocket upgrade using `fg.v1` | command/reply stream |
 | GET `/healthz`, `/readyz` | — | liveness/readiness |
 
 Player fields: `id`, `display_name`, `cleared_level`, `player_rank`,
@@ -87,6 +88,13 @@ Errors are `{"error":{"code":"...","message":"..."}}` with codes including
 
 Bodies must be strict JSON. Responses are `no-store`. Requests are rate limited
 per client IP, and `X-Real-IP` is only trusted from `FG_TRUSTED_PROXY`.
+
+The compatibility WebSocket uses the `fg.v1` subprotocol. Commands are
+`{"v":1,"id":"...","op":"...","body":{},"auth":"..."}` and replies are
+`{"v":1,"id":"...","ok":true,"body":{}}` or carry an `error`. The gateway
+currently exposes `hello` and `ping`; HTTP product routes remain available while
+operations move behind the socket incrementally. Frames are limited to 64 KiB,
+origins are same-host by default, and the server sends heartbeat pings.
 
 The client persists unsent GorillaEye segments and retries them in order. Tokens
 are stored hashed; registration keys make legacy account creation idempotent,
@@ -129,8 +137,9 @@ approved policy change or a trusted HTTPS endpoint before live editor testing.
 
 `deploy/` contains `fg-api.service`, `environment.example`,
 `nginx.example.conf`, `install_giftshop.py` and the latest-build-only publisher
-(`publish-latest.sh` / `publish_latest.py`). nginx proxies `^~ /fg/api/` to
-`http://127.0.0.1:8787/` and serves HTML, the service worker and API responses as
+(`publish-latest.sh` / `publish_latest.py`). nginx proxies `/fg/socket` to the
+WebSocket gateway at
+`http://127.0.0.1:8787/`. It serves HTML, the service worker and API responses as
 `no-store`; only the newest WebGL build is published, with no retained archives.
 
 ```bash

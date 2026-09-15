@@ -2585,7 +2585,7 @@ CapsuleCollider:
   m_GameObject: {fileID: 1985305603660343}
   m_Material: {fileID: 0}
   m_IsTrigger: 1
-  m_Enabled: 1
+  m_Enabled: 0
   m_Radius: 0.016092515
   m_Height: 0.124370135
   m_Direction: 1
@@ -2616,7 +2616,7 @@ CapsuleCollider:
   m_GameObject: {fileID: 1705390221481576}
   m_Material: {fileID: 0}
   m_IsTrigger: 1
-  m_Enabled: 1
+  m_Enabled: 0
   m_Radius: 0.02
   m_Height: 0.08
   m_Direction: 1
@@ -5186,7 +5186,7 @@ CapsuleCollider:
   m_GameObject: {fileID: 1371939378208658}
   m_Material: {fileID: 0}
   m_IsTrigger: 1
-  m_Enabled: 1
+  m_Enabled: 0
   m_Radius: 0.016092476
   m_Height: 0.12436988
   m_Direction: 1
@@ -5217,7 +5217,7 @@ CapsuleCollider:
   m_GameObject: {fileID: 1694121525821480}
   m_Material: {fileID: 0}
   m_IsTrigger: 1
-  m_Enabled: 1
+  m_Enabled: 0
   m_Radius: 0.02
   m_Height: 0.08
   m_Direction: 1

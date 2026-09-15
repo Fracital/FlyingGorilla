@@ -32,6 +32,8 @@ type RunState struct {
 	Score             float64 `json:"score"`
 	Bananas           int     `json:"bananas"`
 	Diamonds          int     `json:"diamonds"`
+	Immunities        int     `json:"immunities"`
+	ImmunityUntilTick int     `json:"immunity_until_tick"`
 	Alive             bool    `json:"alive"`
 	Cleared           bool    `json:"cleared"`
 	IssuedAtUnix      int64   `json:"issued_at_unix"`
@@ -72,7 +74,7 @@ func (c *Cache) LoadRunState(ctx context.Context, runID string) (RunState, error
 	}
 	var state RunState
 	if err := json.Unmarshal(raw, &state); err != nil {
-		return RunState{}, fmt.Errorf("rediscache: decode run state: %w", err)
+		return RunState{}, fmt.Errorf("%w: decode run state: %v", ErrRunStateLost, err)
 	}
 	return state, nil
 }

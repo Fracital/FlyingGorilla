@@ -13,6 +13,7 @@ import (
 	"fg-api/internal/economy"
 	"fg-api/internal/inventory"
 	"fg-api/internal/loot"
+	"fg-api/internal/runs"
 	"fg-api/internal/skins"
 	"fg-api/internal/slot"
 )
@@ -29,6 +30,7 @@ type AuthService struct {
 	Economy     *economy.Store
 	Inventory   *inventory.Store
 	Loot        *loot.Store
+	Runs        *runs.Store
 	Skins       *skins.Store
 	Slot        *slot.Store
 	Tokens      *auth.Tokens
@@ -144,6 +146,8 @@ func skinFault(err error) error {
 		return fault(404, "account_not_found", "Account not found")
 	case errors.Is(err, skins.ErrNotOwned):
 		return fault(409, "skin_not_owned", "That cosmetic is not owned")
+	case errors.Is(err, skins.ErrNotEligible):
+		return fault(409, "skin_not_eligible", "That cosmetic's unlock requirement has not been met")
 	case errors.Is(err, skins.ErrInsufficientCandy):
 		return fault(409, "insufficient_candy", "That gorilla does not have enough candy")
 	case errors.Is(err, skins.ErrMaxLevel):
@@ -247,9 +251,13 @@ func (service *AuthService) handles(path string) bool {
 		path == "/v2/wallet/consume" ||
 		path == "/v2/skins" ||
 		path == "/v2/skins/select" ||
+		path == "/v2/skins/claim" ||
 		path == "/v2/skins/upgrade" ||
 		path == "/v2/gatcha/draw" ||
 		path == "/v2/slot/spin" ||
+		path == "/v2/runs/bananas" ||
+		path == "/v2/socket/stats/endless" ||
+		path == "/v2/socket/stats/slot" ||
 		path == "/v2/inventory" ||
 		path == "/v2/inventory/consume" ||
 		path == "/v2/inventory/open" ||
@@ -349,6 +357,97 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 			return
 		}
 		writeJSON(writer, 200, map[string]any{"entry": entries[0]})
+
+	// Banana Rush has no validated run, so this is how its pickups are committed.
+	case "/v2/runs/bananas":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		if service.Economy == nil {
+			writeError(writer, fault(503, "wallet_unavailable", "Wallet service is unavailable"))
+			return
+		}
+		var body struct {
+			Bananas        int    `json:"bananas"`
+			IdempotencyKey string `json:"idempotency_key"`
+		}
+		if err := decode(writer, request, &body, "bananas", "idempotency_key"); err != nil {
+			writeError(writer, err)
+			return
+		}
+		if body.Bananas <= 0 || body.Bananas > 100000 || len(body.IdempotencyKey) < 8 || len(body.IdempotencyKey) > 128 {
+			writeError(writer, fault(400, "invalid_request", "bananas must be 1-100000 and idempotency_key must be 8-128 characters"))
+			return
+		}
+		wallet, err := service.Economy.ClaimBananaPickups(ctx, principal.AccountID, body.Bananas, body.IdempotencyKey)
+		if err != nil {
+			writeError(writer, economyFault(err))
+			return
+		}
+		writeJSON(writer, 200, map[string]any{"accepted": true, "wallet": wallet})
+
+	case "/v2/socket/stats/endless":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		var body struct {
+			Score          int    `json:"score"`
+			IdempotencyKey string `json:"idempotency_key"`
+		}
+		if err := decode(writer, request, &body, "score", "idempotency_key"); err != nil {
+			writeError(writer, err)
+			return
+		}
+		if body.Score < 0 || len(body.IdempotencyKey) < 8 || len(body.IdempotencyKey) > 128 {
+			writeError(writer, fault(400, "invalid_score", "score must be nonnegative and idempotency_key must be 8-128 characters"))
+			return
+		}
+		submission, err := service.Accounts.SubmitEndless(ctx, principal.AccountID, body.Score, sha256.Sum256([]byte(body.IdempotencyKey)))
+		if err != nil {
+			writeError(writer, storeFault(err))
+			return
+		}
+		writeJSON(writer, 200, map[string]any{"accepted": true, "earned_chest": earnedChest(submission.EarnedChest)})
+
+	case "/v2/socket/stats/slot":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		var body struct {
+			Level          int    `json:"level"`
+			IdempotencyKey string `json:"idempotency_key"`
+		}
+		if err := decode(writer, request, &body, "level", "idempotency_key"); err != nil {
+			writeError(writer, err)
+			return
+		}
+		if body.Level < 0 || body.Level > 100 || len(body.IdempotencyKey) < 8 || len(body.IdempotencyKey) > 128 {
+			writeError(writer, fault(400, "invalid_slot_level", "level must be 0-100 and idempotency_key must be 8-128 characters"))
+			return
+		}
+		if _, err := service.Accounts.SubmitSlot(ctx, principal.AccountID, body.Level); err != nil {
+			writeError(writer, storeFault(err))
+			return
+		}
+		writeJSON(writer, 200, map[string]any{"accepted": true})
 
 	case "/v2/auth/login":
 		if request.Method != http.MethodPost {
@@ -604,6 +703,8 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 			writeError(writer, skinFault(err))
 			return
 		}
+		// Locked only while another live socket for this account is mid-run.
+		activeRun := request.Header.Get(socketPlayingHeader) == "1"
 		writeJSON(writer, 200, MeReply{Player: Player{
 			ID:               account.ID,
 			DisplayName:      account.DisplayName,
@@ -612,7 +713,7 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 			EndlessBest:      progress.EndlessBest,
 			SlotMachineLevel: progress.SlotMachineLevel,
 			ChestProgress:    progress.ChestProgress,
-		}, Wallet: &wallet, Skins: &skinState})
+		}, Wallet: &wallet, Skins: &skinState, ActiveRun: activeRun})
 
 	case "/v2/wallet":
 		if request.Method != http.MethodGet {
@@ -676,6 +777,32 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 			return
 		}
 		state, err := service.Skins.Select(ctx, principal.AccountID, body)
+		if err != nil {
+			writeError(writer, skinFault(err))
+			return
+		}
+		writeJSON(writer, 200, map[string]any{"skins": state})
+
+	case "/v2/skins/claim":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		if service.Skins == nil {
+			writeError(writer, fault(503, "skins_unavailable", "Skin service is unavailable"))
+			return
+		}
+		var body skins.ClaimRequest
+		if err := decode(writer, request, &body, "kind", "item_id", "source", "value"); err != nil {
+			writeError(writer, err)
+			return
+		}
+		state, err := service.Skins.Claim(ctx, principal.AccountID, body)
 		if err != nil {
 			writeError(writer, skinFault(err))
 			return

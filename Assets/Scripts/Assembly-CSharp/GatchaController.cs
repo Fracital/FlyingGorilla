@@ -140,7 +140,7 @@ public class GatchaController : MonoBehaviour
 		{
 			if (failure != null || reply == null)
 			{
-				PopupUI.ShowToast(failure != null && failure.Contains("diamonds") ? LocalizationSafe.Get(notEnoughDiamondMessage) : failure ?? "Communication error.");
+				PopupUI.ShowToast(string.IsNullOrEmpty(failure) ? "Communication error." : failure);
 				DestroyGatchaManager();
 				return;
 			}

@@ -59,8 +59,25 @@ func EnsureSchema(ctx context.Context, pool *pgxpool.Pool, files fs.FS) (created
 		if err := conn.QueryRow(ctx, "SELECT checksum FROM schema_identity WHERE singleton").Scan(&stored); err != nil {
 			return false, fmt.Errorf("pg: read schema identity: %w", err)
 		}
-		if !bytes.Equal(stored, checksum) {
-			return false, errors.New("pg: database schema differs from this binary; recreate the database")
+		if bytes.Equal(stored, checksum) {
+			return false, nil
+		}
+		// The canonical files changed. Bring the live database up to date in place
+		// with idempotent DDL, then re-stamp the fingerprint.
+		migrateTx, err := conn.Begin(ctx)
+		if err != nil {
+			return false, fmt.Errorf("pg: begin schema migration: %w", err)
+		}
+		defer migrateTx.Rollback(context.WithoutCancel(ctx))
+		if err := applyMigrations(ctx, migrateTx); err != nil {
+			return false, err
+		}
+		if _, err := migrateTx.Exec(ctx,
+			"UPDATE schema_identity SET checksum = $1 WHERE singleton", checksum); err != nil {
+			return false, fmt.Errorf("pg: re-stamp schema identity: %w", err)
+		}
+		if err := migrateTx.Commit(ctx); err != nil {
+			return false, fmt.Errorf("pg: commit schema migration: %w", err)
 		}
 		return false, nil
 	}
@@ -87,6 +104,10 @@ func EnsureSchema(ctx context.Context, pool *pgxpool.Pool, files fs.FS) (created
 		if _, err := tx.Exec(ctx, script.sql); err != nil {
 			return false, fmt.Errorf("pg: apply schema module %s: %w", script.name, err)
 		}
+	}
+	// Data-shaping migrations also run on a fresh database so it matches a migrated one.
+	if err := applyMigrations(ctx, tx); err != nil {
+		return false, err
 	}
 	if _, err := tx.Exec(ctx, `
 		CREATE TABLE schema_identity (

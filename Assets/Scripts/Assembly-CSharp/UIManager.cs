@@ -85,6 +85,13 @@ public class UIManager : MonoBehaviour
 		{
 			return;
 		}
+		// Every branch below starts a run, so the keyboard/mouse shortcut has to respect
+		// the same locks as the on-screen buttons it stands in for.
+		if (GamePlayManager.ProgressPending
+			|| (RankedApi.Instance != null && (RankedApi.Instance.RunActive || RankedApi.Instance.SettlementPending)))
+		{
+			return;
+		}
 		// End of a cleared level: advance to the next stage.
 		if (GamePlayManager.CurrentState == GameState.LevelClear)
 		{
@@ -122,7 +129,8 @@ public class UIManager : MonoBehaviour
 
 	public void PrepareLevel()
 	{
-		if (isLoadingLevel)
+		// Starting before the previous run commits loses its rewards and replays the same stage.
+		if (isLoadingLevel || GamePlayManager.ProgressPending || RankedApi.Instance.RunActive || RankedApi.Instance.SettlementPending)
 		{
 			return;
 		}
@@ -134,6 +142,12 @@ public class UIManager : MonoBehaviour
 		if (BananaRushValue.Percent >= 100f)
 		{
 			GamePlayManager.SetStageLevel(-1);
+		}
+		else if (GamePlayManager.StageLevel == -1)
+		{
+			// Banana Rush parks the stage at -1 and only spends the meter, so without
+			// this every later entry would re-enter Banana Rush forever.
+			GamePlayManager.SetNextRandomLevel();
 		}
 		AcquireRunThenLoad();
 	}
@@ -223,7 +237,8 @@ public class UIManager : MonoBehaviour
 
 	public void StartNextStage()
 	{
-		GamePlayManager.StageLevelUp();
+		// Settlement is what advances the stage; incrementing here too skipped a level
+		// and could advance on a run the server never credited.
 		PrepareLevel();
 	}
 

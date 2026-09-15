@@ -9,8 +9,9 @@ public class GorillaEyeRecorder : MonoBehaviour
 {
 	public static GorillaEyeRecorder Instance { get; private set; }
 
-	// Set by the transport layer. Args: run id, segment index, encoded inputs, client state JSON.
-	public static Action<string, int, string, string> Submitter;
+	// Set by the transport layer. Args: run id, segment index, encoded inputs,
+	// client state JSON, final-segment flag.
+	public static Action<string, int, string, string, bool> Submitter;
 
 	private readonly List<string> _rejections = new List<string>();
 
@@ -21,8 +22,8 @@ public class GorillaEyeRecorder : MonoBehaviour
 		Instance = this;
 		if (Submitter == null)
 		{
-			Submitter = (runId, index, inputs, state) =>
-				RankedApi.Instance.QueueSegment(runId, index, inputs, state, false);
+			Submitter = (runId, index, inputs, state, final) =>
+				RankedApi.Instance.QueueSegment(runId, index, inputs, state, final);
 		}
 	}
 
@@ -54,9 +55,13 @@ public class GorillaEyeRecorder : MonoBehaviour
 		string runId = GorillaEye.RunId;
 		if (!GorillaEye.TakeSegment(out int index, out string encoded))
 		{
+			if (final)
+			{
+				Submitter?.Invoke(runId, GorillaEye.NextSegment, string.Empty, BuildStateJson(true), true);
+			}
 			return;
 		}
-		Submitter?.Invoke(runId, index, encoded, BuildStateJson(final));
+		Submitter?.Invoke(runId, index, encoded, BuildStateJson(final), final);
 	}
 
 	// Reports a server verdict so the UI can react without the transport knowing about it.

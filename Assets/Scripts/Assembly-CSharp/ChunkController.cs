@@ -43,6 +43,9 @@ public class ChunkController : MonoBehaviour
 
 	private int _obstacleProgress;
 
+	// Camera Z when this stage was built; obstacle and goal positions hang off it.
+	private float _startAnchorZ;
+
 	private int _backgroundProgress;
 
 	private int _chunkBackgroundNum;
@@ -112,7 +115,8 @@ public class ChunkController : MonoBehaviour
 	private void InitializeChunks()
 	{
 		base.enabled = true;
-		_obstacleHeadPosition = CameraController.Instance.transform.position.z + startDelayChunkDistance;
+		_startAnchorZ = CameraController.Instance.transform.position.z;
+		_obstacleHeadPosition = _startAnchorZ + startDelayChunkDistance;
 		riverMaterial.DOColor(riverColors[NextRange(0, riverColors.Length)], "_Color", 3f);
 		if (_stageLevel >= 1)
 		{
@@ -220,8 +224,10 @@ public class ChunkController : MonoBehaviour
 		_backgroundProgress++;
 	}
 
+	// Absolute Z of the goal chunk. Obstacles are placed camera-relative, so an
+	// origin-relative distance is already behind the player on a second level.
 	public float GetGoalPosition()
 	{
-		return startObstacleInterval * (float)levelLength + startDelayChunkDistance;
+		return _startAnchorZ + startDelayChunkDistance + startObstacleInterval * (float)levelLength;
 	}
 }

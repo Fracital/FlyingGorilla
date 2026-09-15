@@ -209,7 +209,7 @@ func TestValidateRejectsMismatchedClientState(t *testing.T) {
 
 	inputs := humanInputs(300)
 	lied := sim.Advance(validator.Config, level, state, inputs)
-	lied.Score += 500
+	lied.PosZ += 5
 	segment := Segment{Index: 0, Inputs: inputs, ClientState: lied}
 
 	verdict := validator.Validate(run, level, state, segment, segmentDuration(run, 300), time.Now())
@@ -245,6 +245,88 @@ func TestValidateRejectsUnreportedDeath(t *testing.T) {
 	}
 }
 
+func TestValidateHonoursEarnedInvincibility(t *testing.T) {
+	validator := testValidator()
+	run := testRun()
+	level := testLevel(validator.Config)
+	state := sim.NewState(validator.Config, level)
+
+	inputs := make([]sim.QuantizedInput, 300)
+	for index := range inputs {
+		inputs[index] = -100
+		if index%12 < 4 {
+			inputs[index] = -80
+		}
+	}
+	if uncharged := sim.Advance(validator.Config, level, state, inputs); uncharged.Alive {
+		t.Fatal("these inputs must kill a player with no invincibility")
+	}
+
+	claimed := sim.AdvanceImmune(validator.Config, level, state, inputs)
+	claimed.Bananas = invincibleBananas
+	segment := Segment{Index: 0, Inputs: inputs, ClientState: claimed}
+
+	verdict := validator.Validate(run, level, state, segment, segmentDuration(run, 300), time.Now())
+	if !verdict.Accepted {
+		t.Fatalf("an earned invincibility window was rejected: %s", verdict.Reason)
+	}
+	if verdict.ServerState.Immunities != 1 {
+		t.Fatalf("immunity not counted: %d", verdict.ServerState.Immunities)
+	}
+	if verdict.ServerState.ImmunityUntilTick != 8*run.TickRate {
+		t.Fatalf("immunity expiry = %d", verdict.ServerState.ImmunityUntilTick)
+	}
+
+	// The active eight-second window must survive another segment without
+	// spending a second ten-banana charge.
+	continued := verdict.ServerState
+	continued.Alive = true
+	continued.Cleared = false
+	continued.PosX = 0
+	continued.PosZ = validator.Config.StartPlayerZ
+	secondClaim := sim.AdvanceImmune(validator.Config, level, continued, inputs)
+	secondClaim.Bananas = invincibleBananas
+	second := validator.Validate(run, level, continued,
+		Segment{Index: 1, Inputs: inputs, ClientState: secondClaim},
+		segmentDuration(run, continued.Tick+len(inputs)), time.Now())
+	if !second.Accepted || second.ServerState.Immunities != 1 {
+		t.Fatalf("active immunity did not cross segment: accepted=%v reason=%s immunities=%d",
+			second.Accepted, second.Reason, second.ServerState.Immunities)
+	}
+
+	// The same ten bananas must not buy a second window.
+	spent := sim.NewState(validator.Config, level)
+	spent.Immunities = 1
+	again := validator.Validate(run, level, spent, segment, segmentDuration(run, 300), time.Now())
+	if again.Accepted || again.Reason != ReasonDeathDetected {
+		t.Fatalf("reused invincibility: accepted=%v reason=%s", again.Accepted, again.Reason)
+	}
+}
+
+func TestValidateAcceptsPickupDeliveredInEmptyFinalSegment(t *testing.T) {
+	validator := testValidator()
+	run := testRun()
+	level := testLevel(validator.Config)
+	state := sim.NewState(validator.Config, level)
+	state = sim.Advance(validator.Config, level, state, humanInputs(run.SegmentTicks))
+	if !state.Alive {
+		t.Fatal("setup trace died")
+	}
+	client := state
+	client.Bananas++
+	client.Alive = false
+
+	verdict := validator.Validate(run, level, state,
+		Segment{Index: 1, Final: true, ClientState: client},
+		segmentDuration(run, state.Tick), time.Now())
+	if !verdict.Accepted || verdict.Reason != "" {
+		t.Fatalf("delayed final pickup rejected: accepted=%v reason=%s", verdict.Accepted, verdict.Reason)
+	}
+	if verdict.ServerState.Bananas != 1 {
+		t.Fatalf("server bananas = %d", verdict.ServerState.Bananas)
+	}
+}
+
 func TestValidateRejectsTooFastSegment(t *testing.T) {
 	validator := testValidator()
 	run := testRun()
@@ -271,6 +353,23 @@ func TestValidateRejectsShortNonFinalSegment(t *testing.T) {
 	verdict := validator.Validate(run, level, state, segment, segmentDuration(run, 60), time.Now())
 	if verdict.Accepted || verdict.Reason != ReasonBadInputs {
 		t.Fatalf("got accepted=%v reason=%s", verdict.Accepted, verdict.Reason)
+	}
+}
+
+func TestValidateAcceptsEmptyFinalDeathMarker(t *testing.T) {
+	validator := testValidator()
+	run := testRun()
+	level := testLevel(validator.Config)
+	state := sim.NewState(validator.Config, level)
+	state.Tick = 300
+	client := state
+	client.Alive = false
+
+	verdict := validator.Validate(run, level, state, Segment{
+		Index: 1, ClientState: client, Final: true,
+	}, segmentDuration(run, state.Tick), time.Now())
+	if !verdict.Accepted || !verdict.Settled || verdict.ServerState.Alive {
+		t.Fatalf("empty final death marker: %+v", verdict)
 	}
 }
 
@@ -353,7 +452,7 @@ func TestValidateFinalSegmentMustReachGoal(t *testing.T) {
 	}
 }
 
-func TestLyingClientIsAlwaysRejected(t *testing.T) {
+func TestInflatedClientScoreCannotReachTheReward(t *testing.T) {
 	validator := testValidator()
 	run := testRun()
 	level := testLevel(validator.Config)
@@ -361,18 +460,19 @@ func TestLyingClientIsAlwaysRejected(t *testing.T) {
 
 	inputs := humanInputs(300)
 	lied := sim.Advance(validator.Config, level, state, inputs)
+	honestScore := lied.Score
 	lied.Score += 500
 	segment := Segment{Index: 0, Inputs: inputs, ClientState: lied}
 
 	verdict := validator.Validate(run, level, state, segment, segmentDuration(run, 300), time.Now())
-	if verdict.Accepted {
-		t.Fatal("an inflated client score must never be accepted")
+	if !verdict.Accepted {
+		t.Fatalf("honest movement rejected: %s", verdict.Reason)
 	}
-	if verdict.Reason != ReasonReplayMismatch {
-		t.Fatalf("wrong reason: %q", verdict.Reason)
+	if verdict.ServerState.Score != honestScore {
+		t.Fatalf("client score leaked into server state: got %v want %v", verdict.ServerState.Score, honestScore)
 	}
-	if !verdict.Settled {
-		t.Fatal("a rejected run must be settled")
+	if got := Grant(run, verdict.ServerState).Score; got != int(honestScore) {
+		t.Fatalf("inflated score changed the reward: got %d want %d", got, int(honestScore))
 	}
 }
 
@@ -397,13 +497,13 @@ func TestGrantUsesServerState(t *testing.T) {
 	if !reward.Cleared || reward.Level != run.Level {
 		t.Fatalf("cleared reward: %+v", reward)
 	}
-	if reward.Score != 42 || reward.Bananas != 0 || reward.Diamonds != 0 {
-		t.Fatalf("unmodeled pickups were granted: %+v", reward)
+	if reward.Score != 42 || reward.Bananas != 3 || reward.Diamonds != 1 {
+		t.Fatalf("cleared pickups were not granted: %+v", reward)
 	}
 
 	died := sim.State{Score: 10.5, Bananas: 2}
-	if reward := Grant(run, died); reward.Cleared || reward.Level != 0 {
-		t.Fatalf("death must not grant a level: %+v", reward)
+	if reward := Grant(run, died); reward.Cleared || reward.Level != 0 || reward.Score != 10 || reward.Bananas != 2 {
+		t.Fatalf("death reward: %+v", reward)
 	}
 }
 

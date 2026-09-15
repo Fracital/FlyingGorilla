@@ -2,9 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Security.Cryptography;
-using System.Text;
 using UnityEngine;
-using UnityEngine.Networking;
 
 public sealed partial class RankedApi : MonoBehaviour
 {
@@ -26,7 +24,10 @@ public sealed partial class RankedApi : MonoBehaviour
 	[Serializable] private sealed class GatchaRequest { public int count; public string idempotency_key; }
 	[Serializable] private sealed class SkinUpgradeRequest { public int item_id; public string idempotency_key; }
 	[Serializable] private sealed class SlotSpinRequest { public int grade; public string idempotency_key; }
-	[Serializable] public sealed class Response { public string token; public Player player; public Wallet wallet; public SkinState skins; public InventoryItem earned_chest; public Entry[] entries; public Entry entry; public ApiError error; public ConfigValue[] values; public string source; public InventoryItem[] inventory; public InventoryItem consumed; public InventoryItem container; public InventoryItem key; public InventoryItem[] granted_items; public string revision; }
+	[Serializable] private sealed class EndlessScoreRequest { public int score; public string idempotency_key; }
+	[Serializable] private sealed class SlotProgressRequest { public int level; public string idempotency_key; }
+	[Serializable] private sealed class BananaClaimRequest { public int bananas; public string idempotency_key; }
+	[Serializable] public sealed class Response { public string token; public Player player; public Wallet wallet; public SkinState skins; public bool active_run; public InventoryItem earned_chest; public Entry[] entries; public Entry entry; public ApiError error; public ConfigValue[] values; public string source; public InventoryItem[] inventory; public InventoryItem consumed; public InventoryItem container; public InventoryItem key; public InventoryItem[] granted_items; public string revision; }
 	[Serializable] public sealed class ApiError { public string code; public string message; }
 	[Serializable] private sealed class Registration { public string display_name; public string registration_key; }
 	[Serializable] private sealed class Rename { public string display_name; }
@@ -42,6 +43,7 @@ public sealed partial class RankedApi : MonoBehaviour
 		public GatchaRequest pending_gatcha;
 		public SkinUpgradeRequest pending_skin_upgrade;
 		public SlotSpinRequest pending_slot_spin;
+		public BananaClaimRequest pending_bananas;
 		// Account system. registration_key doubles as the device key.
 		public string access_token;
 		public string refresh_token;
@@ -60,8 +62,6 @@ public sealed partial class RankedApi : MonoBehaviour
 	private bool draining;
 	private SavedState saved;
 	private string storageKey;
-	private string endpoint;
-	private string endpointV2;
 	private string error;
 	private long status;
 	private Response response;
@@ -86,18 +86,18 @@ public sealed partial class RankedApi : MonoBehaviour
 	private void Initialize()
 	{
 #if UNITY_EDITOR
-		endpoint = UnityEditor.EditorPrefs.GetString("FlyingGorilla.RankedApiUrl", "https://pages.eli.gift/fg/api/v1").TrimEnd('/');
+		socketUrl = UnityEditor.EditorPrefs.GetString("FlyingGorilla.RankedSocketUrl", "wss://pages.eli.gift/fg/socket").TrimEnd('/');
 #elif UNITY_WEBGL
 		Uri origin;
-		endpoint = Uri.TryCreate(Application.absoluteURL, UriKind.Absolute, out origin)
+		socketUrl = Uri.TryCreate(Application.absoluteURL, UriKind.Absolute, out origin)
 			&& (origin.Scheme == "http" || origin.Scheme == "https")
-			? origin.GetLeftPart(UriPartial.Authority) + "/fg/api/v1" : "https://pages.eli.gift/fg/api/v1";
+			? DeriveSocketUrl(origin.GetLeftPart(UriPartial.Authority)) : "wss://pages.eli.gift/fg/socket";
 #else
-		endpoint = "https://pages.eli.gift/fg/api/v1";
+		socketUrl = "wss://pages.eli.gift/fg/socket";
 #endif
-		// Legacy bbolt routes stay on /v1; the account and run system lives on /v2.
-		endpointV2 = endpoint.EndsWith("/v1") ? endpoint.Substring(0, endpoint.Length - 3) + "/v2" : endpoint + "/v2";
-		storageKey = "RankedApi.v1." + Convert.ToBase64String(Encoding.UTF8.GetBytes(endpoint));
+		// Keep the established production namespace so the transport cutover does
+		// not orphan credentials or pending idempotent work already on the device.
+		storageKey = "RankedApi.v1.aHR0cHM6Ly9wYWdlcy5lbGkuZ2lmdC9mZy9hcGkvdjE=";
 		try { saved = JsonUtility.FromJson<SavedState>(PlayerPrefs.GetString(storageKey, "{}")); }
 		catch (Exception) { saved = null; }
 		if (saved == null) saved = new SavedState();
@@ -192,39 +192,11 @@ public sealed partial class RankedApi : MonoBehaviour
 
 	private IEnumerator Request(string method, string path, object body = null, bool authenticated = true)
 	{
-		error = null;
-		response = null;
-		status = 0;
-		UnityWebRequest request = null;
-		UnityWebRequestAsyncOperation operation = null;
-		try
-		{
-			request = new UnityWebRequest(endpoint + path, method);
-			request.downloadHandler = new DownloadHandlerBuffer();
-			request.timeout = 15;
-			request.redirectLimit = 0;
-			if (body != null)
-			{
-				request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(body is string ? (string)body : JsonUtility.ToJson(body)));
-				request.SetRequestHeader("Content-Type", "application/json");
-			}
-			if (authenticated) request.SetRequestHeader("Authorization", "Bearer " + saved.token);
-			operation = request.SendWebRequest();
-		}
-		catch (Exception) { error = "Cannot connect to ranked service"; }
-		if (operation != null) yield return operation;
-		if (request == null) yield break;
-		using (request)
-		{
-			if (error != null) yield break;
-			status = request.responseCode;
-			try { response = ParseResponse(request.downloadHandler.text); }
-			catch (Exception) { response = null; }
-			if (request.result != UnityWebRequest.Result.Success || status < 200 || status >= 300)
-				error = response?.error?.message ?? "Ranked service unavailable";
-			else if (response == null || response.error != null)
-				error = response?.error?.message ?? "Invalid ranked service response";
-		}
+		string payload = null;
+		yield return SocketRequest(method, path, body, authenticated ? saved.token : null, text => payload = text);
+		if (error != null) yield break;
+		try { response = ParseResponse(payload); } catch (Exception) { response = null; }
+		if (response == null || response.error != null) error = response?.error?.message ?? "Invalid ranked service response";
 	}
 
 	// The server rejects an empty display_name with 400, so a fresh install must be

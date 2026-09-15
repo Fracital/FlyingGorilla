@@ -98,7 +98,7 @@ func TestReplacementRejectsInvalidRewards(t *testing.T) {
 func TestReplacementRequiresOwnershipAndCreatesReward(t *testing.T) {
 	fixture := newFixture(t)
 	player := fixture.register(t, "Empty inventory")
-	fixture.handler = NewHandler(fixture.store, HTTPConfig{Loot: replacementLoot(t)})
+	fixture.handler = newHTTPTestHandler(fixture.store, HTTPConfig{Loot: replacementLoot(t)})
 	before := containerPlayerBytes(t, fixture.store, player.Player.ID)
 	body := map[string]any{"instance_id": "owned-chest", "idempotency_key": "fresh-reward"}
 	expectError(t, call(fixture.handler, "POST", "/v1/inventory/open", player.Token, body), 404, "item_not_owned")
@@ -145,7 +145,7 @@ func TestReplacementNoKeyHTTPPersistence(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	fixture.handler = NewHandler(fixture.store, HTTPConfig{Loot: replacementLoot(t)})
+	fixture.handler = newHTTPTestHandler(fixture.store, HTTPConfig{Loot: replacementLoot(t)})
 	before := containerPlayerBytes(t, fixture.store, player.Player.ID)
 	expectError(t, call(fixture.handler, "POST", "/v1/inventory/open", player.Token, map[string]any{"instance_id": "chest", "key_instance_id": "missing", "idempotency_key": "wrong-key"}), 400, "invalid_request")
 	if before != containerPlayerBytes(t, fixture.store, player.Player.ID) {

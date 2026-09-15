@@ -58,7 +58,7 @@ func (fixture *fixture) open(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture.handler = NewHandler(fixture.store, HTTPConfig{RatePerMinute: 100000})
+	fixture.handler = newHTTPTestHandler(fixture.store, HTTPConfig{RatePerMinute: 100000})
 }
 func secret(t *testing.T) string {
 	t.Helper()
@@ -200,10 +200,10 @@ func TestRateBoundProxyAndTimeoutRollback(t *testing.T) {
 	}
 	fixture := newFixture(t)
 	player := fixture.register(t, "Player")
-	handler := NewHandler(fixture.store, HTTPConfig{RatePerMinute: 1})
+	handler := newHTTPTestHandler(fixture.store, HTTPConfig{RatePerMinute: 1})
 	unpack[MeReply](t, call(handler, "GET", "/v1/me", player.Token, nil))
 	expectError(t, call(handler, "GET", "/v1/me", player.Token, nil), 429, "rate_limited")
-	handler = NewHandler(fixture.store, HTTPConfig{RequestTimeout: 10 * time.Millisecond})
+	handler = newHTTPTestHandler(fixture.store, HTTPConfig{RequestTimeout: 10 * time.Millisecond})
 	fixture.store.writeGate <- struct{}{}
 	response := call(handler, "PATCH", "/v1/me", player.Token, map[string]string{"display_name": "Blocked"})
 	<-fixture.store.writeGate

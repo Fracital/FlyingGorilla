@@ -81,6 +81,10 @@ public class Inventory
 		{
 			LotteryMachineLevelMax = x;
 			PlayerPrefs.SetInt("LotteryMachineLevelMax", x);
+			RankedApi.Instance.SubmitSlotProgress(x, failure =>
+			{
+				if (!string.IsNullOrEmpty(failure)) PopupUI.ShowToast("Casino progress failed: " + failure);
+			});
 			if (x >= 26)
 			{
 				PopupUI.ShowPopup("おめでとう？", "上限に達しました。あなたは飛べゴリラの王です。You reached the limit.", new string[1] { "OK" });
@@ -97,9 +101,18 @@ public class Inventory
 		bool knownContainer = cardData.cardId == "chest_0";
 		ItemInstance itemInstance = PlayFabInventory.PlayFabItemList?.FirstOrDefault((ItemInstance x) => x.ItemId == cardData.cardId && x.RemainingUses.GetValueOrDefault() > 0);
 		CatalogItem catalogItem = PlayFabInventory.Catalog?.FirstOrDefault((CatalogItem x) => x.ItemId == cardData.cardId);
-		if (itemInstance == null || (catalogItem == null && !knownConsumable && !knownContainer))
+		if (itemInstance == null)
 		{
-			OfflineBackend.Warn("PlayFab:ConsumeCard", "card not owned or catalog unavailable");
+			const string message = "You do not own this item, or it has already been used.";
+			OfflineBackend.Warn("PlayFab:ConsumeCard", message);
+			PopupUI.ShowToast(message);
+			return;
+		}
+		if (catalogItem == null && !knownConsumable && !knownContainer)
+		{
+			const string message = "This item cannot be used because its catalog entry is unavailable.";
+			OfflineBackend.Warn("PlayFab:ConsumeCard", message);
+			PopupUI.ShowToast(message);
 			return;
 		}
 		string itemInstanceId = itemInstance.ItemInstanceId;
@@ -121,8 +134,11 @@ public class Inventory
 
 	private static void ReportCardError(PlayFab.PlayFabError error)
 	{
-		OfflineBackend.Warn("PlayFab:CardOperation", error.ErrorMessage);
-		if (PopupUI.Instance && PopupUI.Instance.toast) PopupUI.ShowToast(error.ErrorMessage);
+		string message = string.IsNullOrEmpty(error?.ErrorMessage)
+			? "Chest opening failed. The chest was not consumed; please try again."
+			: error.ErrorMessage;
+		OfflineBackend.Warn("PlayFab:CardOperation", message);
+		PopupUI.ShowToast(message);
 	}
 
 	private static void ContainerOpenSuccess(UnlockContainerItemResult result)

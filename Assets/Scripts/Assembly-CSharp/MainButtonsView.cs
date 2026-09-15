@@ -1,3 +1,4 @@
+using System.Collections;
 using DG.Tweening;
 using UnityEngine;
 using UnityEngine.Serialization;
@@ -5,6 +6,7 @@ using UnityEngine.UI;
 
 public class MainButtonsView : UIView
 {
+	private const float RunStatePollSeconds = 2f;
 	public Button retryButton;
 
 	public LevelStartButton levelButton;
@@ -32,6 +34,28 @@ public class MainButtonsView : UIView
 			}
 		});
 		SetUI();
+	}
+
+	private void OnEnable()
+	{
+		RankedApi.AccountChanged += SetUI;
+		StartCoroutine(PollRunState());
+	}
+
+	private void OnDisable()
+	{
+		RankedApi.AccountChanged -= SetUI;
+	}
+
+	private IEnumerator PollRunState()
+	{
+		while (isActiveAndEnabled)
+		{
+			bool complete = false;
+			RankedApi.Instance.RefreshAccountState(delegate { complete = true; });
+			while (!complete && isActiveAndEnabled) yield return null;
+			yield return new WaitForSecondsRealtime(RunStatePollSeconds);
+		}
 	}
 
 	public void SetGameMode(bool isLevelMode)
@@ -91,5 +115,9 @@ public class MainButtonsView : UIView
 	public void SetUI()
 	{
 		SetGameMode(gameModeSwitch.toggleSwitch.isRight);
+		bool canPlay = !GamePlayManager.ProgressPending && !RankedApi.Instance.RunActive;
+		if (levelButton.button != null) levelButton.button.interactable = canPlay;
+		endlessButton.interactable = canPlay;
+		retryButton.interactable = canPlay;
 	}
 }

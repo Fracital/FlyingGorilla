@@ -56,7 +56,7 @@ func economyHTTPFixture(t *testing.T) (*fixture, *pgxpool.Pool, context.Context,
 			RefreshTTL: 24 * time.Hour,
 		}, time.Now),
 	}
-	legacy.handler = NewHandler(legacy.store, HTTPConfig{RatePerMinute: 100000, Auth: service})
+	legacy.handler = newHTTPTestHandler(legacy.store, HTTPConfig{RatePerMinute: 100000, Auth: service})
 	request := httptest.NewRequest("GET", "/v2/me", nil)
 	tokens, err := service.issue(ctx, account, request, "")
 	if err != nil {
@@ -150,6 +150,41 @@ func TestSkinSelectionRequiresOwnership(t *testing.T) {
 	}
 	expectError(t, call(legacy.handler, "POST", "/v2/skins/select", token,
 		map[string]any{"kind": "gorilla", "item_id": 4}), 409, "skin_not_owned")
+}
+
+func TestSkinClaimsAndProgressReconciliation(t *testing.T) {
+	legacy, pool, ctx, account, token := economyHTTPFixture(t)
+	if _, err := pool.Exec(ctx, `UPDATE progress SET cleared_level = 23 WHERE account_id = $1`, account.ID); err != nil {
+		t.Fatal(err)
+	}
+	type stateReply struct {
+		Skins skins.State `json:"skins"`
+	}
+	state := unpack[stateReply](t, call(legacy.handler, "GET", "/v2/skins", token, nil)).Skins
+	if !hasOwnedSkin(state, 6) || !hasOwnedSkin(state, 7) || hasOwnedSkin(state, 8) {
+		t.Fatalf("level reconciliation: %+v", state.Owned)
+	}
+	state = unpack[stateReply](t, call(legacy.handler, "POST", "/v2/skins/claim", token,
+		map[string]any{"kind": "gorilla", "item_id": 1, "source": "rewarded_ad", "value": 0})).Skins
+	if !hasOwnedSkin(state, 1) {
+		t.Fatalf("rewarded claim missing: %+v", state.Owned)
+	}
+	state = unpack[stateReply](t, call(legacy.handler, "POST", "/v2/skins/claim", token,
+		map[string]any{"kind": "gorilla", "item_id": 12, "source": "score", "value": 500})).Skins
+	if !hasOwnedSkin(state, 11) || !hasOwnedSkin(state, 12) || hasOwnedSkin(state, 13) {
+		t.Fatalf("score claim reconciliation: %+v", state.Owned)
+	}
+	expectError(t, call(legacy.handler, "POST", "/v2/skins/claim", token,
+		map[string]any{"kind": "gorilla", "item_id": 3, "source": "score", "value": 999999}), 409, "skin_not_eligible")
+}
+
+func hasOwnedSkin(state skins.State, itemID int) bool {
+	for _, item := range state.Owned {
+		if item.Kind == "gorilla" && item.ItemID == itemID && item.Level > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func TestSkinUpgradeHTTPRouteSpendsCandyOnce(t *testing.T) {

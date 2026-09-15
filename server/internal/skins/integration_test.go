@@ -207,6 +207,10 @@ func TestPostgresUpgradeSpendsCandyOnce(t *testing.T) {
 	if retry.Success != first.Success || retry.OldLevel != first.OldLevel || retry.NewLevel != first.NewLevel {
 		t.Fatalf("upgrade replay changed: first=%+v retry=%+v", first, retry)
 	}
+	if _, err := pool.Exec(ctx, `UPDATE skin_ownership SET candy = 0
+		WHERE account_id = $1 AND kind = 'gorilla' AND item_id = 0`, account.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := store.Upgrade(ctx, account.ID, skins.UpgradeRequest{ItemID: 0, IdempotencyKey: "upgrade-two"}); !errors.Is(err, skins.ErrInsufficientCandy) {
 		t.Fatalf("insufficient candy error: %v", err)
 	}
@@ -214,7 +218,7 @@ func TestPostgresUpgradeSpendsCandyOnce(t *testing.T) {
 		WHERE account_id = $1 AND kind = 'gorilla' AND item_id = 0`, account.ID).Scan(&level, &candy); err != nil {
 		t.Fatal(err)
 	}
-	if level != first.NewLevel || candy != 1 {
+	if level != first.NewLevel || candy != 0 {
 		t.Fatalf("rejected upgrade mutated state: level=%d candy=%d", level, candy)
 	}
 }

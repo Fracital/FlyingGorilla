@@ -160,8 +160,23 @@ public class GamePlayManager : MonoBehaviour
 	private void PrepareBananaRush()
 	{
 		BananaRushValue.StartBananaRush();
+		BananaRushValue.ResetPickups();
 		stage = Instantiate(bananaRushStagePrefab).GetComponent<ChunkController>();
 		stage.GetComponent<ChunkController>().Initialize(StageLevel);
+	}
+
+	// Banana Rush earnings only exist locally until this commits them, otherwise the
+	// next authoritative wallet refresh wipes them.
+	private void ClaimBananaRushPickups()
+	{
+		if (StageLevel != -1) return;
+		int pickups = BananaRushValue.Pickups;
+		BananaRushValue.ResetPickups();
+		if (pickups <= 0) return;
+		RankedApi.Instance.ClaimBananaPickups(pickups, failure =>
+		{
+			if (!string.IsNullOrEmpty(failure)) PopupUI.ShowToast("Banana Rush payout failed: " + failure);
+		});
 	}
 
 	public void StartSeedLevelWithoutLoadScene()
@@ -214,11 +229,16 @@ public class GamePlayManager : MonoBehaviour
 		CurrentState = GameState.GameOver;
 		OnGameOver.Invoke();
 		if (GorillaEyeRecorder.Instance != null) GorillaEyeRecorder.Instance.Flush(true);
+		ClaimBananaRushPickups();
 		AudioManager.Instance.StopBgm();
 		AudioManager.Instance.PlayGameOverBgm();
 		if (StageLevel == 0)
 		{
 			Score.SetBestScore();
+			RankedApi.Instance.SubmitEndlessScore((int)Score.GetScore(), failure =>
+			{
+				if (!string.IsNullOrEmpty(failure)) PopupUI.ShowToast("Score submission failed: " + failure);
+			});
 		}
 		int failedVersion = attemptVersion;
 		DOVirtual.DelayedCall(2f, delegate
@@ -260,6 +280,7 @@ public class GamePlayManager : MonoBehaviour
 		}
 		AchievementManager.Instance.SendPlay();
 		CurrentState = GameState.LevelClear;
+		ClaimBananaRushPickups();
 		OnLevelCleared.Invoke(StageLevel);
 	}
 
@@ -267,6 +288,12 @@ public class GamePlayManager : MonoBehaviour
 	{
 		InvalidateAttempt();
 		playerController.Pause();
+		// Rewind the camera before Restart: the player and every chunk are placed
+		// relative to it, and it only ever moves forward.
+		if (CameraController.Instance != null) CameraController.Instance.ResetToStart();
+		// Without this the previous level's _simZ is still past the new goal, so the
+		// next level clears on its first tick.
+		playerController.Restart();
 		if (StageLevel == -1)
 		{
 			PrepareBananaRush();

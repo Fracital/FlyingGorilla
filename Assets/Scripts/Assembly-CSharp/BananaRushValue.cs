@@ -6,6 +6,19 @@ public static class BananaRushValue
 
 	public static float Percent { get; private set; }
 
+	// Banana Rush has no validated run, so GorillaEye never counts its pickups.
+	public static int Pickups { get; private set; }
+
+	public static void CountPickup()
+	{
+		if (GamePlayManager.StageLevel == -1) Pickups++;
+	}
+
+	public static void ResetPickups()
+	{
+		Pickups = 0;
+	}
+
 	public static void Initialize()
 	{
 		if (!_isInitialized)

@@ -13,18 +13,22 @@ public class Banana : StageObject
 
 	public BananaValue[] bananaValues;
 
-	private static int _currentBanana;
-
 	private void Start()
 	{
 		float pos = transform.position.z;
-		// Unguarded index: throws once _currentBanana reaches the last entry (v3.10 bug).
-		if (bananaValues[_currentBanana + 1].appearPosition <= pos)
+		if (bananaValues == null || bananaValues.Length == 0)
 		{
-			_currentBanana++;
+			return;
 		}
-		BananaValue bananaValue = bananaValues.Last((BananaValue v) => v.appearPosition <= pos);
-		rdr.material.SetColor("_BaseColor", bananaValue.color);
+		// Tier is a pure function of Z: a static cursor leaked high endless-mode
+		// tiers into later level runs and made the value unreproducible server side.
+		int tier = 0;
+		for (int i = 0; i < bananaValues.Length; i++)
+		{
+			if (bananaValues[i].appearPosition <= pos) tier = i;
+		}
+		BananaValue bananaValue = bananaValues[tier];
+		if (rdr != null) rdr.material.SetColor("_BaseColor", bananaValue.color);
 		gpCoef = bananaValue.bananaValue;
 	}
 
@@ -34,6 +38,7 @@ public class Banana : StageObject
 		PlayerController.OfThisScene.ChargeInvincibleEnergy(1f);
 		Inventory.Gold.Earn(coin);
 		GorillaEye.CountBanana();
+		BananaRushValue.CountPickup();
 		EffectManager.ShowGetCoinEffect(transform.position, string.Format("+{0}G", coin));
 		MMVibrationManager.Haptic(HapticTypes.MediumImpact);
 		Object.Destroy(gameObject);

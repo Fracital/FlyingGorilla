@@ -120,15 +120,12 @@ public class GorillaSkinSelectView : MonoBehaviour
 				// v3.10 behavior: the handler is added on every click and never removed.
 				Advertising.RewardedAdCompleted += delegate
 				{
-					selectedData.GetGorilla();
-					SkinSelectManager.Instance.ShowNewGorilla(selectedId);
-					SetGorillaSkinSelectUi(selectedData);
+					ClaimSelectedSkin(selectedData, "rewarded_ad", 0);
 				};
 				Advertising.ShowRewardedAd();
 				break;
 			}
-			selectedData.GetGorilla();
-			SkinSelectManager.Instance.ShowNewGorilla(selectedId);
+			ClaimSelectedSkin(selectedData, "rewarded_ad", 0);
 			break;
 		case GorillaGetWay.Level:
 			if (!selectedData.CheckMeetRequirementToGet())
@@ -136,8 +133,7 @@ public class GorillaSkinSelectView : MonoBehaviour
 				PopupUI.ShowToast(string.Format("Level {0}", selectedData.SkinAsset.requireValue));
 				break;
 			}
-			selectedData.GetGorilla();
-			SkinSelectManager.Instance.ShowNewGorilla(selectedId);
+			ClaimSelectedSkin(selectedData, "level", GamePlayManager.StageLevel);
 			break;
 		case GorillaGetWay.Score:
 			if (!selectedData.CheckMeetRequirementToGet())
@@ -145,10 +141,19 @@ public class GorillaSkinSelectView : MonoBehaviour
 				PopupUI.ShowToast(string.Format("Endless Mode Score {0}", selectedData.SkinAsset.requireValue));
 				break;
 			}
-			selectedData.GetGorilla();
-			SkinSelectManager.Instance.ShowNewGorilla(selectedId);
+			ClaimSelectedSkin(selectedData, "score", Mathf.RoundToInt(Mathf.Max(Score.BestScore, Score.GetScore())));
 			break;
 		}
 		SetGorillaSkinSelectUi(selectedData);
+	}
+
+	private void ClaimSelectedSkin(GorillaData data, string source, int value)
+	{
+		RankedApi.Instance.ClaimSkin("gorilla", data.Id, source, value, failure =>
+		{
+			if (failure != null) PopupUI.ShowToast(failure);
+			else if (SkinSelectManager.Instance != null) SkinSelectManager.Instance.ShowNewGorilla(data.Id);
+			SetGorillaSkinSelectUi(data);
+		});
 	}
 }

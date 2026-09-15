@@ -35,13 +35,13 @@ func TestV2LeaderboardRoutes(t *testing.T) {
 		_, _ = pool.Exec(context.Background(), "DELETE FROM accounts WHERE id = ANY($1::uuid[])", []string{second.ID, third.ID, disabled.ID})
 	})
 
-	if _, err := pool.Exec(ctx, `UPDATE progress SET cleared_level = 20 WHERE account_id = $1`, first.ID); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE progress SET cleared_level = 20, endless_best = 300, slot_machine_level = 8, player_rank = 2 WHERE account_id = $1`, first.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE progress SET cleared_level = 20 WHERE account_id = $1`, second.ID); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE progress SET cleared_level = 20, endless_best = 200, slot_machine_level = 9, player_rank = 2 WHERE account_id = $1`, second.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE progress SET cleared_level = 10 WHERE account_id = $1`, third.ID); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE progress SET cleared_level = 10, endless_best = 400, slot_machine_level = 7, player_rank = 3 WHERE account_id = $1`, third.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE progress SET cleared_level = 999 WHERE account_id = $1`, disabled.ID); err != nil {
@@ -66,8 +66,24 @@ func TestV2LeaderboardRoutes(t *testing.T) {
 	if mine == nil || mine.PlayerID != first.ID || mine.Position < 1 {
 		t.Fatalf("my rank: %+v", mine)
 	}
+	endless := unpack[board](t, call(legacy.handler, "GET", "/v2/leaderboard?mode=endless&limit=10&offset=0", "", nil))
+	if len(endless.Entries) < 3 || endless.Entries[0].PlayerID != third.ID || endless.Entries[0].Score != 400 {
+		t.Fatalf("endless board: %+v", endless.Entries)
+	}
+	classTwo := unpack[board](t, call(legacy.handler, "GET", "/v2/leaderboard?mode=endless&class=2&limit=10&offset=0", "", nil))
+	if len(classTwo.Entries) < 2 || classTwo.Entries[0].PlayerID != first.ID || classTwo.Entries[1].PlayerID != second.ID {
+		t.Fatalf("class-separated endless board: %+v", classTwo.Entries)
+	}
+	slots := unpack[board](t, call(legacy.handler, "GET", "/v2/leaderboard?mode=slot&limit=10&offset=0", "", nil))
+	if len(slots.Entries) < 3 || slots.Entries[0].PlayerID != second.ID || slots.Entries[0].Score != 9 {
+		t.Fatalf("slot board: %+v", slots.Entries)
+	}
+	myEndless := unpack[map[string]*Entry](t, call(legacy.handler, "GET", "/v2/leaderboard/me?mode=endless", firstToken, nil))["entry"]
+	if myEndless == nil || myEndless.PlayerID != first.ID || myEndless.Score != 300 {
+		t.Fatalf("my endless rank: %+v", myEndless)
+	}
 
-	for _, query := range []string{"mode=endless", "mode=slot", "mode=level&class=2"} {
+	for _, query := range []string{"mode=bogus", "mode=level&class=2", "mode=slot&class=2", "mode=endless&class=-1"} {
 		expectError(t, call(legacy.handler, "GET", "/v2/leaderboard?"+query, "", nil), 400, "invalid_board")
 	}
 	expectError(t, call(legacy.handler, "GET", "/v2/leaderboard?limit=0", "", nil), 400, "invalid_pagination")

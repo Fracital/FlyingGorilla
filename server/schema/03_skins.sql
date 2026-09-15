@@ -5,8 +5,14 @@ CREATE TABLE skin_catalog (
 	get_way       integer NOT NULL CHECK (get_way BETWEEN 0 AND 4),
 	require_value integer NOT NULL CHECK (require_value >= 0),
 	is_human      boolean NOT NULL DEFAULT false,
+	-- GorillaAbility.Types; 3 is CoinValue, which multiplies banana payouts.
+	ability_type  integer NOT NULL DEFAULT 0,
+	ability_power double precision NOT NULL DEFAULT 0,
 	PRIMARY KEY (kind, item_id)
 );
+
+-- Ability values are backfilled by internal/pg.SkinAbilityBackfill after the
+-- catalog rows are inserted, so this path matches a migrated database.
 
 CREATE TABLE skin_ownership (
 	account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,

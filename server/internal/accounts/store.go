@@ -159,24 +159,42 @@ func (s *Store) Progress(ctx context.Context, accountID string) (Progress, error
 	return progressWithin(ctx, s.pool, accountID)
 }
 
-// Leaderboard returns validated level progress, or one account's global rank
-// when accountID is non-empty.
+// Leaderboard returns one of the original multiplayer boards, or one account's
+// rank when accountID is non-empty. Level progress is GorillaEye-validated;
+// endless and slot use their dedicated progress columns.
 func (s *Store) Leaderboard(ctx context.Context, mode string, class *int, limit, offset int, accountID string) ([]LeaderboardEntry, error) {
-	if (mode != "" && mode != "level") || class != nil {
+	scoreColumn := "p.cleared_level"
+	switch mode {
+	case "", "level":
+		if class != nil {
+			return nil, ErrInvalidBoard
+		}
+	case "endless":
+		scoreColumn = "p.endless_best"
+		if class != nil && (*class < 0 || *class > 100) {
+			return nil, ErrInvalidBoard
+		}
+	case "slot":
+		scoreColumn = "p.slot_machine_level"
+		if class != nil {
+			return nil, ErrInvalidBoard
+		}
+	default:
 		return nil, ErrInvalidBoard
 	}
 
-	query := `WITH ranked AS (
-		SELECT a.id::text AS account_id, a.display_name, p.cleared_level AS score,
-			row_number() OVER (ORDER BY p.cleared_level DESC, a.id) AS position
+	query := fmt.Sprintf(`WITH ranked AS (
+		SELECT a.id::text AS account_id, a.display_name, %s AS score,
+			row_number() OVER (ORDER BY %s DESC, a.id) AS position
 		FROM accounts a
 		JOIN progress p ON p.account_id = a.id
-		WHERE a.disabled_at IS NULL AND p.cleared_level > 0
+		WHERE a.disabled_at IS NULL AND %s > 0
+			AND ($1::int IS NULL OR p.player_rank = $1)
 	)
 	SELECT account_id, display_name, score, position FROM ranked
-	WHERE ($1::uuid IS NULL OR account_id = $1::text)
-	ORDER BY position LIMIT $2 OFFSET $3`
-	rows, err := s.pool.Query(ctx, query, nullableAccountID(accountID), limit, offset)
+	WHERE ($2::uuid IS NULL OR account_id = $2::text)
+	ORDER BY position LIMIT $3 OFFSET $4`, scoreColumn, scoreColumn, scoreColumn)
+	rows, err := s.pool.Query(ctx, query, class, nullableAccountID(accountID), limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("accounts: query leaderboard: %w", err)
 	}

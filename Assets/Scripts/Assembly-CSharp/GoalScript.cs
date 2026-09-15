@@ -8,6 +8,8 @@ public class GoalScript : StageObject
 
 	public override void OnCollideWithPlayer(bool isPlayerInvincible = false)
 	{
+		// A validated run clears on the simulated Z instead, in PlayerController.SimulationStep.
+		if (GorillaEye.Active) return;
 		GamePlayManager.Instance.StageClear();
 	}
 

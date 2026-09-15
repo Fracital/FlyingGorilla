@@ -103,7 +103,7 @@ func TestTierOpensGrantConfiguredQuantities(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	fixture.handler = NewHandler(fixture.store, HTTPConfig{Loot: tiersLoot(t)})
+	fixture.handler = newHTTPTestHandler(fixture.store, HTTPConfig{Loot: tiersLoot(t)})
 
 	before := containerPlayerBytes(t, fixture.store, player.Player.ID)
 	expectError(t, call(fixture.handler, "POST", "/v1/inventory/open", player.Token, map[string]any{"instance_id": "tier2", "idempotency_key": "no-key"}), 409, "key_not_owned")

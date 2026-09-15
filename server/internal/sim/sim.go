@@ -13,6 +13,11 @@ type State struct {
 	Diamonds int     `json:"diamonds"`
 	Alive    bool    `json:"alive"`
 	Cleared  bool    `json:"cleared"`
+	// Invincibility windows the server has already honoured this run.
+	Immunities int `json:"immunities"`
+	// ImmunityUntilTick keeps one client invincibility window alive across
+	// GorillaEye segment boundaries. Older cached states decode this as zero.
+	ImmunityUntilTick int `json:"immunity_until_tick"`
 }
 
 // NewState is the state at tick zero, before any input is applied.
@@ -45,6 +50,12 @@ func Step(config Config, level Level, state State, input QuantizedInput) State {
 // StepGrace also reports that the player overlapped a block mid-transition,
 // where an honest client may legitimately disagree about death.
 func StepGrace(config Config, level Level, state State, input QuantizedInput) (State, bool) {
+	return stepGrace(config, level, state, input, false)
+}
+
+// stepGrace optionally ignores obstacles, modelling the client's invincibility
+// window, whose start the server cannot time from inputs alone.
+func stepGrace(config Config, level Level, state State, input QuantizedInput, immune bool) (State, bool) {
 	if !state.Alive || state.Cleared {
 		return state, false
 	}
@@ -74,7 +85,7 @@ func StepGrace(config Config, level Level, state State, input QuantizedInput) (S
 	state.Tick++
 
 	hit, grace := collides(config, level, previous, state.PosZ, state.PosX)
-	if hit {
+	if hit && !immune {
 		state.Alive = false
 		return state, false
 	}
@@ -153,6 +164,16 @@ func playerHull(config Config) []PlayerBox {
 	}}
 }
 
+// overlapsZ matches Unity, which tests colliders once per frame at the player's
+// current Z. Sweeping the trailing face would keep the player lethal for a tick
+// after it has cleared a band, so fromZ only catches bands skipped outright.
+func overlapsZ(fromZ, toZ, minZ, maxZ, bandStart, bandEnd float32) bool {
+	if toZ+maxZ >= bandStart && toZ+minZ <= bandEnd {
+		return true
+	}
+	return fromZ+maxZ < bandStart && toZ+minZ > bandEnd
+}
+
 // collides tests the swept Z interval so a fast tick cannot tunnel through a
 // band. The second result means the only overlap was a mid-tween block.
 func collides(config Config, level Level, fromZ, toZ, posX float32) (bool, bool) {
@@ -172,13 +193,12 @@ func collides(config Config, level Level, fromZ, toZ, posX float32) (bool, bool)
 		for _, band := range config.SeedParts[obstacle.PartIndex].Bands {
 			bandStart := obstacle.PosZ + band.ZOffset
 			bandEnd := bandStart + band.ZDepth
-			// The player is a box in Z, so sweep its leading and trailing faces.
-			if toZ+hullMaxZ < bandStart || fromZ+hullMinZ > bandEnd {
+			if !overlapsZ(fromZ, toZ, hullMinZ, hullMaxZ, bandStart, bandEnd) {
 				continue
 			}
 			box, uncertain := poseAt(band, relZ, closingSpeed)
 			for _, part := range hull {
-				if toZ+part.MaxZ < bandStart || fromZ+part.MinZ > bandEnd {
+				if !overlapsZ(fromZ, toZ, part.MinZ, part.MaxZ, bandStart, bandEnd) {
 					continue
 				}
 				if posX+part.MaxX < box.minX || posX+part.MinX > box.maxX {
@@ -241,6 +261,19 @@ func AdvanceGrace(config Config, level Level, state State, inputs []QuantizedInp
 	return state, grace
 }
 
+// AdvanceImmune replays inputs with obstacles ignored, modelling a client
+// invincibility window that smashes blocks instead of dying.
+func AdvanceImmune(config Config, level Level, state State, inputs []QuantizedInput) State {
+	for _, input := range inputs {
+		next, _ := stepGrace(config, level, state, input, true)
+		state = next
+		if !state.Alive || state.Cleared {
+			break
+		}
+	}
+	return state
+}
+
 // MaxTicks bounds how long a level may legitimately take, from its goal
 // distance at the slowest speed the level can run at.
 func MaxTicks(config Config, level Level) int {
@@ -258,15 +291,16 @@ func MaxTicks(config Config, level Level) int {
 
 // Matches reports whether a client-reported movement state agrees with the
 // server's. Collectible prefab RNG is not modeled yet, so pickup counters are
-// deliberately excluded and cannot contribute to a server reward.
+// deliberately excluded and cannot contribute to a server reward. Score is
+// excluded too: obstacle smashes and a client-only boost rate make it
+// unreproducible, and the server grants rewards from its own replay anyway.
 func Matches(server, client State, tolerance float32) bool {
 	if server.Tick != client.Tick || server.Alive != client.Alive || server.Cleared != client.Cleared {
 		return false
 	}
 	return near(server.PosX, client.PosX, tolerance) &&
 		near(server.PosZ, client.PosZ, tolerance) &&
-		near(server.Speed, client.Speed, tolerance) &&
-		near(server.Score, client.Score, tolerance)
+		near(server.Speed, client.Speed, tolerance)
 }
 
 func near(a, b, tolerance float32) bool {

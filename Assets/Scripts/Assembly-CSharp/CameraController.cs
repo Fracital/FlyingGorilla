@@ -21,9 +21,21 @@ public class CameraController : MonoBehaviour
 
 	private Tween _cameraTween;
 
+	private float _startZ;
+
 	private void Awake()
 	{
 		Instance = this;
+		_startZ = transform.position.z;
+	}
+
+	// The camera only moves forward, so a new level must rewind it or its chunks
+	// spawn past the previous level's end.
+	public void ResetToStart()
+	{
+		Vector3 position = transform.position;
+		transform.position = new Vector3(position.x, position.y, _startZ);
+		stopCamera = false;
 	}
 
 	private void Start()

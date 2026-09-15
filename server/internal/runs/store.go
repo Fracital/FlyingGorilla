@@ -79,6 +79,12 @@ func (s *Store) Issue(ctx context.Context, run Run, levelConfigHash []byte) (Run
 		return Run{}, fmt.Errorf("runs: begin issue: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err := tx.Exec(ctx, `
+		UPDATE runs SET state = 'expired', settled_at = now()
+		WHERE account_id = $1 AND mode = $2 AND state IN ('issued', 'active') AND expires_at <= now()`,
+		run.AccountID, run.Mode); err != nil {
+		return Run{}, fmt.Errorf("runs: expire before issue: %w", err)
+	}
 	issued, err := scanRun(tx.QueryRow(ctx, `
 		INSERT INTO runs (id, account_id, mode, level, state, tick_rate, segment_ticks,
 			max_ticks, max_segments, level_config_hash, expires_at)
@@ -110,7 +116,7 @@ func (s *Store) ByID(ctx context.Context, runID string) (Run, error) {
 // OpenForAccount returns the account's live run in a mode, if it has one.
 func (s *Store) OpenForAccount(ctx context.Context, accountID, mode string) (Run, error) {
 	return scanRun(s.pool.QueryRow(ctx, `SELECT `+runColumns+`
-		FROM runs WHERE account_id = $1 AND mode = $2 AND state IN ('issued', 'active')`,
+		FROM runs WHERE account_id = $1 AND mode = $2 AND state IN ('issued', 'active') AND expires_at > now()`,
 		accountID, mode))
 }
 
@@ -171,12 +177,10 @@ func (s *Store) Settle(ctx context.Context, runID, state, reason string, reward 
 				return fmt.Errorf("runs: apply level reward: %w", err)
 			}
 		}
-		// GorillaEye currently reports collectible counts, not their local
-		// presentation multiplier. A validated banana therefore credits one gold;
-		// the client-side BananaValue remains a separate multiplier until its
-		// seeded collectible metadata is part of the server simulation.
+		// Bananas pay out at the account's banana value so a settled run keeps what
+		// the client showed the player, instead of one flat gold per pickup.
 		if reward.Bananas > 0 {
-			if _, err = economy.CreditWithin(ctx, tx, accountID, "gold", economy.Value{Base: float64(reward.Bananas)}); err != nil {
+			if _, err = economy.CreditBananaPickupsWithin(ctx, tx, accountID, reward.Bananas); err != nil {
 				return fmt.Errorf("runs: apply banana reward: %w", err)
 			}
 		}

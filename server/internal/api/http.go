@@ -24,6 +24,7 @@ type HTTPConfig struct {
 	RateCapacity   int
 	TrustedProxy   netip.Prefix
 	Loot           *LootConfig
+	SocketOrigins  []string
 	// Nil until the Postgres-backed account system is in the boot path.
 	Auth *AuthService
 	// Nil when GorillaEye has no simulation config and run validation is off.
@@ -37,6 +38,17 @@ type API struct {
 }
 
 func NewHandler(store *Store, config HTTPConfig) http.Handler {
+	return newHandler(store, config, false)
+}
+
+// newHTTPTestHandler keeps low-level legacy handler tests isolated from the
+// production transport. It is intentionally package-private: deployed servers
+// can expose product operations only through /socket.
+func newHTTPTestHandler(store *Store, config HTTPConfig) http.Handler {
+	return newHandler(store, config, true)
+}
+
+func newHandler(store *Store, config HTTPConfig, exposeProductHTTP bool) http.Handler {
 	if config.RequestTimeout <= 0 {
 		config.RequestTimeout = 5 * time.Second
 	}
@@ -47,8 +59,20 @@ func NewHandler(store *Store, config HTTPConfig) http.Handler {
 		config.RateCapacity = 4096
 	}
 	service := &API{store, newLimiter(config.RatePerMinute, config.RateCapacity), config}
+	socket := newSocketGateway(service, socketConfig{
+		AllowedOrigins: config.SocketOrigins,
+		CommandTimeout: config.RequestTimeout,
+	})
 	timed := http.TimeoutHandler(http.HandlerFunc(service.serve), config.RequestTimeout, `{"error":{"code":"request_timeout","message":"Request timed out; retry with the same idempotency key"}}`)
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/socket" {
+			socket.ServeHTTP(writer, request)
+			return
+		}
+		if !exposeProductHTTP && request.URL.Path != "/healthz" && request.URL.Path != "/readyz" {
+			writeError(writer, fault(404, "not_found", "Route not found"))
+			return
+		}
 		writer.Header().Set("Content-Type", "application/json; charset=utf-8")
 		writer.Header().Set("Cache-Control", "no-store")
 		writer.Header().Set("X-Content-Type-Options", "nosniff")

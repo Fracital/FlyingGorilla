@@ -124,6 +124,10 @@ public class LotteryManager : MonoBehaviour
 		GameController.OnGameStateChanged.RemoveListener(OnLeaveLotteryMachine);
 		GameController.OnGameStateChanged.AddListener(OnLeaveLotteryMachine);
 		CurrentMachineGrade = Mathf.Max(CurrentMachineGrade, PlayerPrefs.GetInt(HighestGradeKey, 0));
+		while (CurrentMachineGrade > 0 && Inventory.Gold.Value <= currentMachine.TryCost(CurrentMachineGrade))
+		{
+			CurrentMachineGrade--;
+		}
 		SetGrade();
 		AudioManager.Instance.StopBgm();
 	}

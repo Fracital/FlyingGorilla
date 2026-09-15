@@ -48,22 +48,20 @@ def nginx_config(original):
     additions = '''
         if (-f $fg_maintenance_path) { return 503; }
         location = /fg { return 301 https://pages.eli.gift/fg/; }
-        location ^~ /fg/api/ {
-            expires off;
-            add_header Cache-Control "no-store" always;
-            proxy_pass http://127.0.0.1:8787/;
+        location = /fg/socket {
+            proxy_pass http://127.0.0.1:8787/socket;
             proxy_http_version 1.1;
             proxy_set_header Host $host;
             proxy_set_header X-Real-IP $remote_addr;
             proxy_set_header X-Forwarded-For $remote_addr;
             proxy_set_header X-Forwarded-Proto https;
-            proxy_set_header Connection "";
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection "upgrade";
+            proxy_buffering off;
             proxy_cache off;
-            proxy_hide_header Cache-Control;
-            proxy_hide_header Expires;
-            proxy_connect_timeout 5s;
-            proxy_read_timeout 10s;
-            client_max_body_size 16k;
+            proxy_connect_timeout 2s;
+            proxy_send_timeout 75s;
+            proxy_read_timeout 75s;
         }
         location ~ ^/fg/(?:.*/)?\\. { return 404; }
         location /fg/ {
@@ -131,7 +129,6 @@ map $uri $fg_maintenance_path {
     run('systemctl', 'is-active', 'fg-api.service')
     run('systemctl', 'is-enabled', 'fg-api.service')
     run('curl', '--fail', '--silent', '--show-error', '--max-time', '10', 'http://127.0.0.1:8787/readyz')
-    run('curl', '--fail', '--silent', '--show-error', '--max-time', '10', '-H', 'Host: pages.eli.gift', 'http://127.0.0.1/fg/api/readyz')
     Path('install.completed').write_text('API and proxy installed.\n')
     print('INSTALL COMPLETE', flush=True)
 

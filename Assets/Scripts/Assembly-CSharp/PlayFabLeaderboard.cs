@@ -15,7 +15,13 @@ public class PlayFabLeaderboard : MonoBehaviour
 
 	public static string BoardQuery(string board)
 	{
-		if (board == "LevelMode") return "";
+		if (board == "LevelMode") return "&mode=level";
+		if (board == "EndlessModeScore") return "&mode=endless";
+		const string endlessClassPrefix = "EndlessModeScore";
+		if (board != null && board.StartsWith(endlessClassPrefix, StringComparison.Ordinal)
+			&& int.TryParse(board.Substring(endlessClassPrefix.Length), out int playerClass))
+			return "&mode=endless&class=" + playerClass;
+		if (board == "LotteryMachineLevel" || board == "SlotMachineLevel") return "&mode=slot";
 		return null;
 	}
 
@@ -32,7 +38,7 @@ public class PlayFabLeaderboard : MonoBehaviour
 		string query = BoardQuery(leaderboardName);
 		if (query == null)
 		{
-			PopupUI.ShowToast("This leaderboard is unavailable");
+			PopupUI.ShowToast("Unknown leaderboard: " + leaderboardName);
 			callback(EmptyLeaderboard());
 			return;
 		}

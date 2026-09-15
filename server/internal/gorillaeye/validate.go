@@ -16,6 +16,9 @@ type Pacing struct {
 
 func DefaultPacing() Pacing { return Pacing{MinRatio: 0.7} }
 
+// Bananas needed to fill the client's invincibility gauge in level mode.
+const invincibleBananas = 10
+
 // Run is the immutable challenge issued at run start.
 type Run struct {
 	RunID        string
@@ -71,7 +74,7 @@ func (validator Validator) Validate(run Run, level sim.Level, state sim.State, s
 	if segment.Index >= run.MaxSegments {
 		return reject(ReasonBudget, state)
 	}
-	if len(segment.Inputs) == 0 || len(segment.Inputs) > run.SegmentTicks {
+	if len(segment.Inputs) > run.SegmentTicks || (len(segment.Inputs) == 0 && !segment.Final) {
 		return reject(ReasonBadInputs, state)
 	}
 	if !segment.Final && len(segment.Inputs) != run.SegmentTicks {
@@ -81,9 +84,11 @@ func (validator Validator) Validate(run Run, level sim.Level, state sim.State, s
 		return reject(ReasonBudget, state)
 	}
 
-	fullSegment := len(segment.Inputs) == run.SegmentTicks
-	if reason := InspectInputs(segment.Inputs, validator.Limits, fullSegment); reason != "" {
-		return reject(reason, state)
+	if len(segment.Inputs) > 0 {
+		fullSegment := len(segment.Inputs) == run.SegmentTicks
+		if reason := InspectInputs(segment.Inputs, validator.Limits, fullSegment); reason != "" {
+			return reject(reason, state)
+		}
 	}
 
 	// Too fast means the client could not have played the ticks it claims.
@@ -93,9 +98,44 @@ func (validator Validator) Validate(run Run, level sim.Level, state sim.State, s
 	}
 
 	serverState, grace := sim.AdvanceGrace(validator.Config, level, state, segment.Inputs)
+	bananaGain := segment.ClientState.Bananas - state.Bananas
+	diamondGain := segment.ClientState.Diamonds - state.Diamonds
+	// Unity trigger callbacks can report a pickup after the recorder has emitted
+	// the tick that crossed it. In particular, a level can end with a zero-input
+	// final segment carrying the last banana. Bound rewards over the whole run,
+	// not just the segment in which Unity happened to deliver the callback.
+	totalPickups := segment.ClientState.Bananas + segment.ClientState.Diamonds
+	if bananaGain < 0 || diamondGain < 0 || totalPickups > state.Tick+len(segment.Inputs) {
+		return reject(ReasonRewardMismatch, serverState)
+	}
+	serverState.Bananas = segment.ClientState.Bananas
+	serverState.Diamonds = segment.ClientState.Diamonds
+	if len(segment.Inputs) == 0 && !segment.ClientState.Alive {
+		serverState.Alive = false
+	}
 
+	// Bananas charge an invincibility window that lets the client smash blocks
+	// instead of dying; the server cannot time its start from inputs alone, so
+	// re-replay ignoring obstacles before calling an honest survival a death.
 	if !serverState.Alive && segment.ClientState.Alive {
-		return reject(ReasonDeathDetected, serverState)
+		activeImmunity := state.Tick < state.ImmunityUntilTick
+		if !activeImmunity && segment.ClientState.Bananas/invincibleBananas <= state.Immunities {
+			return reject(ReasonDeathDetected, serverState)
+		}
+		immuneState := sim.AdvanceImmune(validator.Config, level, state, segment.Inputs)
+		if !immuneState.Alive {
+			return reject(ReasonDeathDetected, serverState)
+		}
+		immuneState.Bananas = segment.ClientState.Bananas
+		immuneState.Diamonds = segment.ClientState.Diamonds
+		if activeImmunity {
+			immuneState.Immunities = state.Immunities
+			immuneState.ImmunityUntilTick = state.ImmunityUntilTick
+		} else {
+			immuneState.Immunities = state.Immunities + 1
+			immuneState.ImmunityUntilTick = state.Tick + 8*run.TickRate
+		}
+		serverState = immuneState
 	}
 	// A block caught mid-tween can kill on the client a tick before the server
 	// agrees; honour the client's death rather than failing an honest run.
@@ -132,15 +172,17 @@ type Reward struct {
 	Diamonds int
 }
 
-// Grant derives the reward for a settled run. Pickup counts remain zero until
-// collectible prefab RNG and collision are reproduced by the server.
+// Grant derives the reward for a settled run. Movement replay bounds pickup
+// claims to monotonic counts no greater than the validated ticks in a segment.
 func Grant(run Run, state sim.State) Reward {
 	if !state.Cleared {
-		return Reward{Score: int(state.Score)}
+		return Reward{Score: int(state.Score), Bananas: state.Bananas, Diamonds: state.Diamonds}
 	}
 	return Reward{
-		Cleared: true,
-		Level:   run.Level,
-		Score:   int(state.Score),
+		Cleared:  true,
+		Level:    run.Level,
+		Score:    int(state.Score),
+		Bananas:  state.Bananas,
+		Diamonds: state.Diamonds,
 	}
 }

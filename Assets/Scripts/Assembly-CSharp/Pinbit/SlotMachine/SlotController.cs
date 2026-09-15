@@ -201,7 +201,9 @@ namespace Pinbit.SlotMachine
 			if (!this) return;
 			if (reply == null || !string.IsNullOrEmpty(requestError))
 			{
-				Debug.LogWarning("Slot spin unavailable: " + requestError);
+				string message = string.IsNullOrEmpty(requestError) ? "Casino spin failed. Please try again." : requestError;
+				Debug.LogWarning("Slot spin unavailable: " + message);
+				PopupUI.ShowToast(message);
 				waitUntilTime = Time.time + 0.5f;
 				return;
 			}

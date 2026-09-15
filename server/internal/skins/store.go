@@ -20,6 +20,7 @@ var (
 	ErrNotFound            = errors.New("skins: account not found")
 	ErrInvalidRequest      = errors.New("skins: invalid request")
 	ErrNotOwned            = errors.New("skins: cosmetic not owned")
+	ErrNotEligible         = errors.New("skins: cosmetic requirement not met")
 	ErrInsufficientCandy   = errors.New("skins: insufficient candy")
 	ErrMaxLevel            = errors.New("skins: maximum level reached")
 	ErrCatalogUnavailable  = errors.New("skins: draw catalog unavailable")
@@ -64,6 +65,13 @@ type SelectRequest struct {
 	ItemID int    `json:"item_id"`
 }
 
+type ClaimRequest struct {
+	Kind   string `json:"kind"`
+	ItemID int    `json:"item_id"`
+	Source string `json:"source"`
+	Value  int    `json:"value"`
+}
+
 type UpgradeRequest struct {
 	ItemID         int    `json:"item_id"`
 	IdempotencyKey string `json:"idempotency_key"`
@@ -92,9 +100,30 @@ func costForOwned(count int) economy.Value {
 	return economy.Value{Base: value, KPower: power}
 }
 
+func reconcileProgressEntitlements(ctx context.Context, tx pgx.Tx, accountID string) error {
+	_, err := tx.Exec(ctx, `INSERT INTO skin_ownership (account_id, kind, item_id, level)
+		SELECT p.account_id, c.kind, c.item_id, 1
+		FROM progress p CROSS JOIN skin_catalog c
+		WHERE p.account_id = $1 AND c.kind = 'gorilla' AND (
+			c.get_way = 4 OR
+			(c.get_way = 2 AND c.require_value <= p.cleared_level + 1) OR
+			(c.get_way = 3 AND c.require_value <= p.endless_best)
+		)
+		ON CONFLICT (account_id, kind, item_id) DO UPDATE
+		SET level = GREATEST(skin_ownership.level, 1), updated_at = now()
+		WHERE skin_ownership.level < 1`, accountID)
+	if err != nil {
+		return fmt.Errorf("skins: reconcile progress entitlements: %w", err)
+	}
+	return nil
+}
+
 func stateWithin(ctx context.Context, tx pgx.Tx, accountID string) (State, error) {
 	var state State
 	var ownedGorillas int
+	if err := reconcileProgressEntitlements(ctx, tx, accountID); err != nil {
+		return State{}, err
+	}
 	if err := tx.QueryRow(ctx, `SELECT selected_skin_id, selected_wing_id,
 		(SELECT count(*) FROM skin_ownership WHERE account_id = $1 AND kind = 'gorilla' AND level > 0)
 		FROM progress WHERE account_id = $1`, accountID).
@@ -133,6 +162,59 @@ func (s *Store) State(ctx context.Context, accountID string) (State, error) {
 	state, err := stateWithin(ctx, tx, accountID)
 	if err != nil {
 		return State{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return State{}, fmt.Errorf("skins: commit state reconciliation: %w", err)
+	}
+	return state, nil
+}
+
+func (s *Store) Claim(ctx context.Context, accountID string, request ClaimRequest) (State, error) {
+	if request.Kind != "gorilla" || request.ItemID < 1 || request.Value < 0 {
+		return State{}, ErrInvalidRequest
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return State{}, fmt.Errorf("skins: begin claim: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	var getWay, required, clearedLevel, endlessBest int
+	err = tx.QueryRow(ctx, `SELECT c.get_way, c.require_value, p.cleared_level, p.endless_best
+		FROM skin_catalog c CROSS JOIN progress p
+		WHERE p.account_id = $1 AND c.kind = $2 AND c.item_id = $3
+		FOR UPDATE OF p`, accountID, request.Kind, request.ItemID).
+		Scan(&getWay, &required, &clearedLevel, &endlessBest)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return State{}, ErrNotEligible
+	}
+	if err != nil {
+		return State{}, fmt.Errorf("skins: read claim eligibility: %w", err)
+	}
+	eligible := request.Source == "rewarded_ad" && getWay == 1
+	eligible = eligible || (request.Source == "level" && getWay == 2 && required <= clearedLevel+1)
+	eligible = eligible || (request.Source == "score" && getWay == 3 && request.Value >= required)
+	if !eligible {
+		return State{}, ErrNotEligible
+	}
+	if getWay == 3 && request.Value > endlessBest {
+		if _, err := tx.Exec(ctx, `UPDATE progress SET endless_best = $2, updated_at = now()
+			WHERE account_id = $1`, accountID, request.Value); err != nil {
+			return State{}, fmt.Errorf("skins: persist score claim: %w", err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO skin_ownership (account_id, kind, item_id, level)
+		VALUES ($1, $2, $3, 1)
+		ON CONFLICT (account_id, kind, item_id) DO UPDATE
+		SET level = GREATEST(skin_ownership.level, 1), updated_at = now()
+		WHERE skin_ownership.level < 1`, accountID, request.Kind, request.ItemID); err != nil {
+		return State{}, fmt.Errorf("skins: persist claim: %w", err)
+	}
+	state, err := stateWithin(ctx, tx, accountID)
+	if err != nil {
+		return State{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return State{}, fmt.Errorf("skins: commit claim: %w", err)
 	}
 	return state, nil
 }

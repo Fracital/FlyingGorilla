@@ -31,9 +31,11 @@ func TestShippedConfigMatchesUnityAssets(t *testing.T) {
 		"start_player_z":             {config.StartPlayerZ, -5.94},
 		"obstacle_interval":          {config.ObstacleInterval, 14},
 		"start_delay_chunk_distance": {config.StartDelayChunkDistance, 40},
-		"player_half_width":          {config.PlayerHalfWidth, 0.29858},
-		"player_min_z":               {config.PlayerMinZ, 0.64445},
-		"player_max_z":               {config.PlayerMaxZ, 1.04789},
+		// Arm capsules are disabled on the player prefab, so the widest lethal
+		// part is the thigh, not the bind-pose forearm.
+		"player_half_width": {config.PlayerHalfWidth, 0.32315},
+		"player_min_z":      {config.PlayerMinZ, 0.64445},
+		"player_max_z":      {config.PlayerMaxZ, 1.04789},
 	}
 	for name, v := range floats {
 		if v.got != v.want {

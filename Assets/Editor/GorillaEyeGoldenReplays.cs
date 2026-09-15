@@ -110,6 +110,8 @@ public static class GorillaEyeGoldenReplays
 		public Vector3 halfExtents;
 		public StagePartsAsset asset;
 		public int partsLength;
+		public GameObject player;
+		public Collider[] playerColliders;
 	}
 
 	private sealed class RunResult
@@ -149,6 +151,8 @@ public static class GorillaEyeGoldenReplays
 		Object.DestroyImmediate(probe);
 		env.pb = pb;
 		env.halfExtents = new Vector3(pb.size.x * 0.5f, pb.size.y * 0.5f, pb.size.z * 0.5f);
+		env.player = (GameObject)PrefabUtility.InstantiatePrefab(playerPrefab);
+		env.playerColliders = env.player.GetComponentsInChildren<Collider>(true);
 		env.asset = AssetDatabase.LoadAssetAtPath<StagePartsAsset>(PartsAsset);
 		env.partsLength = env.asset.seedStageRandomPartPrefabs.Length;
 		return env;
@@ -184,13 +188,18 @@ public static class GorillaEyeGoldenReplays
 		return spawned;
 	}
 
-	// PlayerCollision does GetComponent<StageObject> on the collider's own object.
-	// The player's colliders are the triggers, so obstacle colliders are solid.
+	// PlayerCollision fires per collider, so a merged bounds box is far wider than
+	// the real gorilla and kills runs the game allows.
 	private static bool Blocked(SimEnv env, float posX, float posZ)
 	{
-		Vector3 center = new Vector3(posX, 1f + env.pb.center.y, posZ + env.pb.center.z);
-		foreach (Collider hit in Physics.OverlapBox(center, env.halfExtents, Quaternion.identity, ~0, QueryTriggerInteraction.Collide))
-			if (hit.GetComponent<Obstacle>() != null) return true;
+		env.player.transform.position = new Vector3(posX, 1f, posZ);
+		Physics.SyncTransforms();
+		foreach (Collider c in env.playerColliders)
+		{
+			if (!c.enabled || !c.gameObject.activeInHierarchy) continue;
+			foreach (Collider hit in Physics.OverlapBox(c.bounds.center, c.bounds.extents, Quaternion.identity, ~0, QueryTriggerInteraction.Collide))
+				if (hit.GetComponent<Obstacle>() != null) return true;
+		}
 		return false;
 	}
 
@@ -295,6 +304,134 @@ public static class GorillaEyeGoldenReplays
 			if (t % DodgeInterval == 0) held = ChooseLane(env, posed, x, z, speed, goalZ, pos, moved);
 			return held;
 		});
+	}
+
+	[MenuItem("Tools/Flying Gorilla/Dump Level 1 Colliders")]
+	public static void DumpLevelOneColliders()
+	{
+		File.WriteAllText("/tmp/fg-dumpcolliders.txt", DumpColliders(1UL * 0x9E3779B97F4A7C15UL, 1));
+		Debug.Log("Wrote /tmp/fg-dumpcolliders.txt");
+	}
+
+	// Runs the dodge policy against real client physics for the first 100 levels.
+	// If Unity itself cannot clear a level, the fault is level generation, not the
+	// server hull.
+	[MenuItem("Tools/Flying Gorilla/Clear First 100 Levels")]
+	public static void ClearFirstLevels()
+	{
+		SimEnv env = LoadEnv();
+		var sb = new StringBuilder();
+		int failed = 0;
+		for (int level = 1; level <= 100; level++)
+		{
+			ulong seed = (ulong)level * 0x9E3779B97F4A7C15UL;
+			float goalZ, speed;
+			List<GameObject> spawned = BuildLevel(env, seed, level, out goalZ, out speed);
+			List<PosedPart> posed = CollectPosed(spawned);
+			RunResult r = SimulateDodge(env, posed, speed, goalZ);
+			if (!r.cleared) failed++;
+			sb.AppendFormat(CultureInfo.InvariantCulture,
+				"UNITYCLEAR level={0} cleared={1} alive={2} ticks={3} posX={4} posZ={5} goalZ={6}\n",
+				level, r.cleared, r.alive, r.ticks, F(r.posX), F(r.posZ), F(goalZ));
+			foreach (GameObject part in spawned) Object.DestroyImmediate(part);
+		}
+		sb.AppendFormat("UNITYCLEAR summary failed={0} of 100\n", failed);
+		File.WriteAllText("/tmp/fg-unityclear.txt", sb.ToString());
+		Debug.Log("Wrote /tmp/fg-unityclear.txt failed=" + failed);
+	}
+
+	// Dumps every seed part's obstacle colliders as part-local AABBs so the server
+	// band geometry can be generated from real colliders instead of hand authoring.
+	[MenuItem("Tools/Flying Gorilla/Export Seed Part Bands")]
+	public static void ExportSeedPartBands()
+	{
+		SimEnv env = LoadEnv();
+		var sb = new StringBuilder();
+		for (int i = 0; i < env.partsLength; i++)
+		{
+			GameObject prefab = env.asset.seedStageRandomPartPrefabs[i];
+			GameObject part = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+			part.transform.position = Vector3.zero;
+			part.transform.rotation = Quaternion.identity;
+			Physics.SyncTransforms();
+
+			int band = 0;
+			foreach (Collider c in part.GetComponentsInChildren<Collider>(true))
+			{
+				if (c.GetComponent<Obstacle>() == null) continue;
+				string motion = "";
+				if (c.GetComponentInParent<SwingHammerScript>() != null) motion = "hammer";
+				else if (c.GetComponentInParent<NobiruScript>() != null) motion = "nobiru";
+				else if (c.GetComponentInParent<MoveBlock>() != null) motion = "moveblock";
+				Bounds b = c.bounds;
+				sb.AppendFormat(CultureInfo.InvariantCulture,
+					"SEEDBAND part={0} id={1} band={2} active={3} enabled={4} x=[{5},{6}] y=[{7},{8}] z=[{9},{10}] motion={11}\n",
+					i, prefab.name, band, c.gameObject.activeInHierarchy, c.enabled,
+					F(b.min.x), F(b.max.x), F(b.min.y), F(b.max.y), F(b.min.z), F(b.max.z),
+					motion == "" ? "none" : motion);
+				band++;
+			}
+			sb.AppendFormat("SEEDPART part={0} id={1} bands={2}\n", i, prefab.name, band);
+			Object.DestroyImmediate(part);
+		}
+		File.WriteAllText("/tmp/fg-seedbands.txt", sb.ToString());
+		Debug.Log("Wrote /tmp/fg-seedbands.txt");
+	}
+
+	// Ground truth for lane passability: move the real prefab and test each of its
+	// own colliders, the way PlayerCollision does, instead of one merged bounds.
+	[MenuItem("Tools/Flying Gorilla/Scan Lane Occupancy")]
+	public static void ScanLanes()
+	{
+		SimEnv env = LoadEnv();
+		GameObject playerPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/GameObject/Player Gorilla.prefab");
+		GameObject player = (GameObject)PrefabUtility.InstantiatePrefab(playerPrefab);
+		var cols = new List<Collider>();
+		foreach (Collider c in player.GetComponentsInChildren<Collider>(true))
+			cols.Add(c);
+
+		var sb = new StringBuilder();
+		sb.AppendFormat("HULLSCAN merged center={0} size={1} colliders={2}\n", env.pb.center, env.pb.size, cols.Count);
+		foreach (Collider c in cols)
+			sb.AppendFormat("HULLSCAN collider={0} active={1} enabled={2} trigger={3} bounds={4}\n",
+				c.name, c.gameObject.activeInHierarchy, c.enabled, c.isTrigger, c.bounds);
+
+		for (int level = 1; level <= 2; level++)
+		{
+			float goalZ, speed;
+			List<GameObject> spawned = BuildLevel(env, (ulong)level * 0x9E3779B97F4A7C15UL, level, out goalZ, out speed);
+			List<PosedPart> posed = CollectPosed(spawned);
+			foreach (GameObject go in spawned)
+			{
+				float z = go.transform.position.z;
+				PoseAll(posed, z);
+				sb.AppendFormat(CultureInfo.InvariantCulture, "LANESCAN level={0} part={1} z={2} free=", level, go.name, F(z));
+				string blockers = "";
+				for (float x = -2f; x <= 2.0001f; x += 0.25f)
+				{
+					player.transform.position = new Vector3(x, 1f, z);
+					Physics.SyncTransforms();
+					string who = null;
+					foreach (Collider c in cols)
+					{
+						if (!c.enabled || !c.gameObject.activeInHierarchy) continue;
+						foreach (Collider o in Physics.OverlapBox(c.bounds.center, c.bounds.extents, Quaternion.identity, ~0, QueryTriggerInteraction.Collide))
+						{
+							if (o.GetComponent<Obstacle>() == null) continue;
+							who = c.name;
+							break;
+						}
+						if (who != null) break;
+					}
+					sb.Append(who == null ? '.' : '#');
+					if (who != null && blockers.IndexOf(who) < 0) blockers += who + " ";
+				}
+				sb.AppendFormat(" blockers={0}\n", blockers);
+			}
+			foreach (GameObject go in spawned) Object.DestroyImmediate(go);
+		}
+		Object.DestroyImmediate(player);
+		Debug.Log(sb.ToString());
 	}
 
 	public static string DumpColliders(ulong seed, int level)

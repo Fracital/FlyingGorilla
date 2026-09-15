@@ -44,7 +44,9 @@ public static class RankedRecoveryChecks
 		public void Load(string json)
 		{
 			object state = JsonUtility.FromJson(json, savedType);
-			if (string.IsNullOrEmpty((string)Field(state, "pending_endless_key"))) savedType.GetField("pending_endless_score").SetValue(state, 0);
+			FieldInfo endlessKey = savedType.GetField("pending_endless_key");
+			FieldInfo endlessScore = savedType.GetField("pending_endless_score");
+			if (endlessKey != null && endlessScore != null && string.IsNullOrEmpty((string)endlessKey.GetValue(state))) endlessScore.SetValue(state, 0);
 			object consume = Field(state, "pending_consume");
 			if (consume != null && string.IsNullOrEmpty((string)Field(consume, "idempotency_key"))) savedType.GetField("pending_consume").SetValue(state, null);
 			object opening = Field(state, "pending_open");
@@ -385,8 +387,7 @@ public static class RankedRecoveryChecks
 					"repeated sign out changed the install name");
 				Check(!test.api.HasSession && test.api.ServerClearedLevel == 0 && GamePlayManager.GetClearedLevel() == 0, "sign out did not establish immediate level-zero guest progress");
 				Check(Inventory.PlayerRank == -1 && Inventory.Gold.Value.baseValue == 0 && Inventory.Diamond.Value.baseValue == 0 && Inventory.BananaValue.Value.baseValue == 0 && Inventory.LotteryMachineLevelMax == 0, "sign out retained account stats or wallet");
-				Check(PlayFabInventory.PlayFabItemList.Count == 0 && (int)Field(cleared, "pending_level") == 0 && string.IsNullOrEmpty((string)Field(cleared, "pending_endless_key"))
-					&& Field(cleared, "pending_consume") == null && Field(cleared, "pending_open") == null && Field(cleared, "pending_gatcha") == null
+				Check(PlayFabInventory.PlayFabItemList.Count == 0 && Field(cleared, "pending_consume") == null && Field(cleared, "pending_open") == null && Field(cleared, "pending_gatcha") == null
 					&& Field(cleared, "pending_skin_upgrade") == null && Field(cleared, "pending_slot_spin") == null, "sign out retained inventory or pending account work");
 				Check(GorillaSkinManager.CheckHaving(0) && GorillaSkinManager.SelectedCharacterId == 0 && GorillaWing.IsHavingWings != null && GorillaWing.IsHavingWings[0], "sign out removed the default cosmetics");
 				test.DriveQueued(new Step("POST", "/auth/logout", 200, "{\"signed_out\":true}"));
@@ -530,7 +531,7 @@ public static class RankedRecoveryChecks
 		var originalWarnings = new HashSet<string>(warned);
 		warned.Add("RemoteConfig");
 		warned.Add("PlayFab:CardOperation");
-		try { RunChecks(); RunChestAcquisitionChecks(); RunAccountManagementChecks(); }
+		try { RunContainerChecks(); RunAccountManagementChecks(); }
 		finally { PlayFabInventory.PlayFabItemList = originalItems; PlayFabInventory.OnInventoryUpdated = originalInventoryEvent; Inventory.PlayerRank = originalRank; remoteValues.SetValue(null, originalValues); offline.SetValue(null, originalOffline); warned.Clear(); warned.UnionWith(originalWarnings); }
 	}
 

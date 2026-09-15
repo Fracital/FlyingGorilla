@@ -47,9 +47,10 @@ func (service *RunService) ttl() time.Duration {
 	return time.Hour
 }
 
-// seed is derived per run so it never has to be stored or trusted back.
-func (service *RunService) seed(runID string) uint64 {
-	return fgrand.Seed(service.Secret, "run", runID)
+// seed is stable per account and level, so abandoning and restarting cannot be
+// used to farm easier layouts. It never has to be stored or trusted back.
+func (service *RunService) seed(accountID string, level int) uint64 {
+	return fgrand.Seed(service.Secret, "level", accountID+":"+strconv.Itoa(level))
 }
 
 // newRunID is a random UUIDv4; the runs table keys on uuid.
@@ -66,15 +67,17 @@ func newRunID() (string, error) {
 
 func runStateToSim(state rediscache.RunState) sim.State {
 	return sim.State{
-		Tick:     state.Tick,
-		PosX:     float32(state.PosX),
-		PosZ:     float32(state.PosZ),
-		Speed:    float32(state.Speed),
-		Score:    float32(state.Score),
-		Bananas:  state.Bananas,
-		Diamonds: state.Diamonds,
-		Alive:    state.Alive,
-		Cleared:  state.Cleared,
+		Tick:              state.Tick,
+		PosX:              float32(state.PosX),
+		PosZ:              float32(state.PosZ),
+		Speed:             float32(state.Speed),
+		Score:             float32(state.Score),
+		Bananas:           state.Bananas,
+		Diamonds:          state.Diamonds,
+		Immunities:        state.Immunities,
+		ImmunityUntilTick: state.ImmunityUntilTick,
+		Alive:             state.Alive,
+		Cleared:           state.Cleared,
 	}
 }
 
@@ -86,6 +89,8 @@ func applySimState(state rediscache.RunState, next sim.State) rediscache.RunStat
 	state.Score = float64(next.Score)
 	state.Bananas = next.Bananas
 	state.Diamonds = next.Diamonds
+	state.Immunities = next.Immunities
+	state.ImmunityUntilTick = next.ImmunityUntilTick
 	state.Alive = next.Alive
 	state.Cleared = next.Cleared
 	return state
@@ -160,12 +165,19 @@ func (service *RunService) start(writer http.ResponseWriter, request *http.Reque
 		writeError(writer, fault(409, "invalid_progression", "Only the next uncleared level can start a ranked run"))
 		return
 	}
-
-	if _, err := service.Runs.OpenForAccount(ctx, accountID, body.Mode); err == nil {
-		writeError(writer, runFault(runs.ErrRunOpen))
-		return
-	} else if !errors.Is(err, runs.ErrNotFound) {
-		writeError(writer, err)
+	// Concurrent play is gated by live socket presence, so any leftover row here
+	// belongs to a run nobody is playing; retire it instead of blocking.
+	if open, openErr := service.Runs.OpenForAccount(ctx, accountID, body.Mode); openErr == nil {
+		if err := service.Runs.Settle(ctx, open.ID, "abandoned", "", runs.Reward{}); err != nil {
+			writeError(writer, runFault(err))
+			return
+		}
+		if err := service.Cache.DeleteRunState(ctx, open.ID); err != nil {
+			writeError(writer, err)
+			return
+		}
+	} else if !errors.Is(openErr, runs.ErrNotFound) {
+		writeError(writer, openErr)
 		return
 	}
 
@@ -174,7 +186,7 @@ func (service *RunService) start(writer http.ResponseWriter, request *http.Reque
 		writeError(writer, err)
 		return
 	}
-	seed := service.seed(runID)
+	seed := service.seed(accountID, body.Level)
 	level, err := sim.GenerateLevel(service.Config, seed, body.Level)
 	if err != nil {
 		writeError(writer, fault(500, "level_unavailable", "Level configuration is not usable"))
@@ -299,10 +311,15 @@ func (service *RunService) segment(writer http.ResponseWriter, request *http.Req
 		return
 	}
 
-	inputs, err := gorillaeye.DecodeInputs(body.Inputs, state.SegmentTicks)
-	if err != nil {
-		writeError(writer, fault(400, gorillaeye.ReasonBadInputs, "Input trace is malformed or too long"))
-		return
+	var inputs []sim.QuantizedInput
+	if body.Final && body.Inputs == "" {
+		inputs = []sim.QuantizedInput{}
+	} else {
+		inputs, err = gorillaeye.DecodeInputs(body.Inputs, state.SegmentTicks)
+		if err != nil {
+			writeError(writer, fault(400, gorillaeye.ReasonBadInputs, "Input trace is malformed or too long"))
+			return
+		}
 	}
 
 	level, err := sim.GenerateLevel(service.Config, state.Seed, state.Level)
@@ -373,6 +390,23 @@ func (service *RunService) segment(writer http.ResponseWriter, request *http.Req
 			"score":    reward.Score,
 			"bananas":  reward.Bananas,
 			"diamonds": reward.Diamonds,
+		}
+		// The client applies this committed snapshot directly; a separate refresh can
+		// race a later action and reapply pre-settlement values.
+		if progress, progressErr := service.Auth.Accounts.Progress(ctx, accountID); progressErr == nil {
+			response["player"] = Player{
+				ID:               accountID,
+				ClearedLevel:     progress.ClearedLevel,
+				PlayerRank:       progress.PlayerRank,
+				EndlessBest:      progress.EndlessBest,
+				SlotMachineLevel: progress.SlotMachineLevel,
+				ChestProgress:    progress.ChestProgress,
+			}
+		}
+		if service.Auth.Economy != nil {
+			if wallet, walletErr := service.Auth.Economy.Wallet(ctx, accountID); walletErr == nil {
+				response["wallet"] = wallet
+			}
 		}
 
 	default:
