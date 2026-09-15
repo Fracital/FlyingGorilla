@@ -58,10 +58,13 @@ public class GorillaEyeRecorder : MonoBehaviour
 			if (final)
 			{
 				Submitter?.Invoke(runId, GorillaEye.NextSegment, string.Empty, BuildStateJson(true), true);
+				// The run is settled once a final segment is sent; anything further is a 409.
+				GorillaEye.Abandon();
 			}
 			return;
 		}
 		Submitter?.Invoke(runId, index, encoded, BuildStateJson(final), final);
+		if (final) GorillaEye.Abandon();
 	}
 
 	// Reports a server verdict so the UI can react without the transport knowing about it.

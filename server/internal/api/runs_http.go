@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -234,6 +235,9 @@ func (service *RunService) start(writer http.ResponseWriter, request *http.Reque
 		return
 	}
 
+	log.Printf("FGDEBUG run.start account=%s run=%s level=%d seed=%d segment_ticks=%d max_ticks=%d max_segments=%d",
+		accountID, record.ID, record.Level, seed, record.SegmentTicks, record.MaxTicks, record.MaxSegments)
+
 	writeJSON(writer, 200, map[string]any{
 		"run_id": record.ID,
 		// Decimal string: a uint64 seed must not round-trip through a double.
@@ -350,6 +354,14 @@ func (service *RunService) segment(writer http.ResponseWriter, request *http.Req
 		ClientState: body.ClientState,
 		Final:       body.Final,
 	}, runAge, now)
+
+	log.Printf("FGDEBUG run.segment account=%s run=%s level=%d index=%d final=%v ticks=%d accepted=%v reason=%q settled=%v "+
+		"client(tick=%d posZ=%.3f alive=%v cleared=%v bananas=%d) server(tick=%d posZ=%.3f alive=%v cleared=%v) goalZ=%.3f age=%s",
+		accountID, runID, state.Level, body.Index, body.Final, len(inputs),
+		verdict.Accepted, verdict.Reason, verdict.Settled,
+		body.ClientState.Tick, body.ClientState.PosZ, body.ClientState.Alive, body.ClientState.Cleared, body.ClientState.Bananas,
+		verdict.ServerState.Tick, verdict.ServerState.PosZ, verdict.ServerState.Alive, verdict.ServerState.Cleared,
+		level.GoalZ, runAge)
 
 	response := map[string]any{
 		"accepted":     verdict.Accepted,

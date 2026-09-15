@@ -531,8 +531,41 @@ public static class RankedRecoveryChecks
 		var originalWarnings = new HashSet<string>(warned);
 		warned.Add("RemoteConfig");
 		warned.Add("PlayFab:CardOperation");
-		try { RunContainerChecks(); RunAccountManagementChecks(); }
+		try { RunProgressionFlowChecks(); RunContainerChecks(); RunAccountManagementChecks(); }
 		finally { PlayFabInventory.PlayFabItemList = originalItems; PlayFabInventory.OnInventoryUpdated = originalInventoryEvent; Inventory.PlayerRank = originalRank; remoteValues.SetValue(null, originalValues); offline.SetValue(null, originalOffline); warned.Clear(); warned.UnionWith(originalWarnings); }
+	}
+
+	private static void RunProgressionFlowChecks()
+	{
+		int originalStage = GamePlayManager.StageLevel;
+		int originalCleared = GamePlayManager.GetClearedLevel();
+		try
+		{
+			GamePlayManager.SetClearedLevel(0);
+			GamePlayManager.SetStageLevel(0);
+			UIManager.SelectNextRankedStage();
+			Check(GamePlayManager.StageLevel == 1, "level-mode entry from stage 0 reloaded stage 0");
+
+			GamePlayManager.SetClearedLevel(1);
+			GamePlayManager.SetStageLevel(-1);
+			const string payoutID = "banana-payout";
+			const string presence = "{\"v\":1,\"event\":\"run.presence\",\"body\":{\"active\":false,\"owner\":true}}";
+			const string payout = "{\"v\":1,\"id\":\"banana-payout\",\"ok\":true,\"body\":{\"awarded\":12}}";
+			Check(!RankedApi.IsSocketResponseFor(presence, payoutID), "run.presence was accepted as the Banana Rush payout response");
+			Check(RankedApi.IsSocketResponseFor(payout, payoutID), "matching Banana Rush payout response was ignored");
+			UIManager.SelectNextRankedStage();
+			Check(GamePlayManager.StageLevel == 2, "Banana Rush completion did not return to the next ranked level");
+
+			GamePlayManager.SetClearedLevel(2);
+			UIManager.SelectNextRankedStage();
+			Check(GamePlayManager.StageLevel == 3, "second ranked clear did not advance linearly");
+		}
+		finally
+		{
+			GamePlayManager.SetClearedLevel(originalCleared);
+			GamePlayManager.SetStageLevel(originalStage);
+		}
+		Debug.Log("Ranked progression flow checks passed: stage 0, Banana Rush presence/payout, and linear advance");
 	}
 
 	private static void RunChecks()

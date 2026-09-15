@@ -56,15 +56,24 @@ public class GamePlayManager : MonoBehaviour
 
 	public static void SetStageLevel(int level)
 	{
-		if (StageLevel != level && Instance) Instance.InvalidateAttempt();
+		// The settled server verdict sets the next level while the clear outro is still
+		// playing; invalidating here would pause the player and reset the state mid-flight.
+		if (StageLevel != level && Instance && CurrentState != GameState.LevelClear) Instance.InvalidateAttempt();
 		StageLevel = level;
 	}
 
 	// Not random despite the name: advances to the first uncleared level.
+	// Server-owned only. Counting local clears lets the client request a level the
+	// server has not cleared, and run.start then forces its own level back -- so the
+	// stage geometry and the server replay disagree and every segment is rejected.
 	public static void SetNextRandomLevel()
 	{
 		SetStageLevel(GetClearedLevel() + 1);
 	}
+
+	// Highest ranked level cleared this session. Next-stage selection cannot wait
+	// only on the server verdict, or a lagging/rejected settlement replays it.
+	public static int LocallyClearedLevel { get; private set; }
 
 	// The server owns progress. The local value is only a cache for offline play
 	// and is never allowed to exceed what the server has acknowledged.
@@ -113,7 +122,7 @@ public class GamePlayManager : MonoBehaviour
 		// the same guard covers advancing before any level was selected.
 		if (StageLevel < 1)
 		{
-			SetStageLevel(GetClearedLevel() + 1);
+			SetNextRandomLevel();
 			return;
 		}
 		SetStageLevel(StageLevel + 1);
@@ -175,7 +184,9 @@ public class GamePlayManager : MonoBehaviour
 		if (pickups <= 0) return;
 		RankedApi.Instance.ClaimBananaPickups(pickups, failure =>
 		{
-			if (!string.IsNullOrEmpty(failure)) PopupUI.ShowToast("Banana Rush payout failed: " + failure);
+			// The claim is idempotent and replays from saved state, so a transient
+			// failure is not something the player has to act on.
+			if (!string.IsNullOrEmpty(failure)) Debug.LogWarning("Banana Rush payout deferred: " + failure);
 		});
 	}
 
@@ -263,6 +274,8 @@ public class GamePlayManager : MonoBehaviour
 
 	public void StageClear()
 	{
+		Debug.Log(string.Format("FGDEBUG StageClear state={0} stage={1} attemptActive={2} attemptLevel={3} gorillaEyeActive={4}",
+			CurrentState, StageLevel, attemptActive, attemptLevel, GorillaEye.Active));
 		// Banana Rush runs at StageLevel -1, so it must clear too; only endless (0) has no goal.
 		if (CurrentState != GameState.PlayingLevelMode || (StageLevel < 1 && StageLevel != -1) || !attemptActive || attemptLevel != StageLevel)
 		{
@@ -280,6 +293,10 @@ public class GamePlayManager : MonoBehaviour
 		}
 		AchievementManager.Instance.SendPlay();
 		CurrentState = GameState.LevelClear;
+		if (StageLevel >= 1 && StageLevel > LocallyClearedLevel)
+		{
+			LocallyClearedLevel = StageLevel;
+		}
 		ClaimBananaRushPickups();
 		OnLevelCleared.Invoke(StageLevel);
 	}

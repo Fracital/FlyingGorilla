@@ -78,6 +78,8 @@ public sealed partial class RankedApi : MonoBehaviour
 				DontDestroyOnLoad(host);
 				instance = host.AddComponent<RankedApi>();
 				instance.Initialize();
+				// No scene owns the recorder; without it no input segment is ever cut or flushed.
+				host.AddComponent<GorillaEyeRecorder>();
 			}
 			return instance;
 		}

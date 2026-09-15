@@ -18,6 +18,7 @@ public sealed partial class RankedApi
 	private int socketState;
 	private string socketFailure;
 	private readonly Queue<string> socketInbox = new Queue<string>();
+	private readonly object socketInboxLock = new object();
 	private ClientWebSocket nativeSocket;
 	private int socketCommandID;
 	private bool socketDestroyed;
@@ -49,7 +50,32 @@ public sealed partial class RankedApi
 	public void OnFgSocketMessage(string message)
 	{
 		if (string.IsNullOrEmpty(message) || HandleSocketEvent(message)) return;
-		socketInbox.Enqueue(message);
+		EnqueueSocketMessage(message);
+	}
+
+	private void EnqueueSocketMessage(string message)
+	{
+		lock (socketInboxLock) socketInbox.Enqueue(message);
+	}
+
+	private bool TryDequeueSocketMessage(out string message)
+	{
+		lock (socketInboxLock)
+		{
+			if (socketInbox.Count > 0) { message = socketInbox.Dequeue(); return true; }
+		}
+		message = null;
+		return false;
+	}
+
+	private bool HasSocketMessages()
+	{
+		lock (socketInboxLock) return socketInbox.Count > 0;
+	}
+
+	private void ClearSocketMessages()
+	{
+		lock (socketInboxLock) socketInbox.Clear();
 	}
 
 	private bool HandleSocketEvent(string message)
@@ -60,6 +86,13 @@ public sealed partial class RankedApi
 		RunActive = envelope.body.active && !envelope.body.owner;
 		NotifyAccountChanged();
 		return true;
+	}
+
+	public static bool IsSocketResponseFor(string message, string id)
+	{
+		SocketEnvelope envelope = null;
+		try { envelope = JsonUtility.FromJson<SocketEnvelope>(message); } catch (Exception) { }
+		return envelope != null && envelope.v == 1 && string.IsNullOrEmpty(envelope.@event) && envelope.id == id;
 	}
 
 	public void OnFgSocketClosed(string reason)
@@ -115,7 +148,7 @@ public sealed partial class RankedApi
 	{
 		if (socketState == 2) yield break;
 		socketFailure = null;
-		socketInbox.Clear();
+		ClearSocketMessages();
 		socketState = 1;
 #if UNITY_WEBGL && !UNITY_EDITOR
 		if (FgSocketConnect(gameObject.name, socketUrl) == 0)
@@ -184,18 +217,19 @@ public sealed partial class RankedApi
 				continue;
 			}
 			float deadline = Time.realtimeSinceStartup + 15f;
-			while (socketInbox.Count == 0 && socketState == 2 && Time.realtimeSinceStartup < deadline) yield return null;
-			while (socketInbox.Count > 0)
+			while (!HasSocketMessages() && socketState == 2 && Time.realtimeSinceStartup < deadline) yield return null;
+			string candidate;
+			while (TryDequeueSocketMessage(out candidate))
 			{
-				string candidate = socketInbox.Dequeue();
 				if (HandleSocketEvent(candidate)) continue;
-				SocketEnvelope candidateEnvelope = JsonUtility.FromJson<SocketEnvelope>(candidate);
-				if (candidateEnvelope != null && candidateEnvelope.id == id) { replyText = candidate; break; }
+				if (IsSocketResponseFor(candidate, id)) { replyText = candidate; break; }
 			}
 #else
-			Task<string> roundTrip = NativeRoundTrip(command);
+			Task<string> roundTrip = NativeRoundTrip(command, id);
 			float deadline = Time.realtimeSinceStartup + 15f;
 			while (!roundTrip.IsCompleted && Time.realtimeSinceStartup < deadline) yield return null;
+			string pendingEvent;
+			while (TryDequeueSocketMessage(out pendingEvent)) HandleSocketEvent(pendingEvent);
 			if (roundTrip.IsCompleted && !roundTrip.IsFaulted) replyText = roundTrip.Result;
 #endif
 			if (string.IsNullOrEmpty(replyText))
@@ -230,21 +264,37 @@ public sealed partial class RankedApi
 	}
 
 #if !UNITY_WEBGL || UNITY_EDITOR
-	private async Task<string> NativeRoundTrip(string command)
+	private async Task<string> NativeRoundTrip(string command, string id)
 	{
 		byte[] outgoing = Encoding.UTF8.GetBytes(command);
 		await nativeSocket.SendAsync(new ArraySegment<byte>(outgoing), WebSocketMessageType.Text, true, CancellationToken.None);
-		byte[] incoming = new byte[65536];
-		int length = 0;
-		WebSocketReceiveResult result;
-		do
+		// The server pushes run.presence events on the same socket, so a reply is
+		// not necessarily the next frame.
+		while (true)
 		{
-			result = await nativeSocket.ReceiveAsync(new ArraySegment<byte>(incoming, length, incoming.Length - length), CancellationToken.None);
-			if (result.MessageType == WebSocketMessageType.Close) throw new WebSocketException("Socket closed");
-			length += result.Count;
-			if (length == incoming.Length && !result.EndOfMessage) throw new WebSocketException("Socket reply too large");
-		} while (!result.EndOfMessage);
-		return Encoding.UTF8.GetString(incoming, 0, length);
+			byte[] incoming = new byte[65536];
+			int length = 0;
+			WebSocketReceiveResult result;
+			do
+			{
+				result = await nativeSocket.ReceiveAsync(new ArraySegment<byte>(incoming, length, incoming.Length - length), CancellationToken.None);
+				if (result.MessageType == WebSocketMessageType.Close) throw new WebSocketException("Socket closed");
+				length += result.Count;
+				if (length == incoming.Length && !result.EndOfMessage) throw new WebSocketException("Socket reply too large");
+			} while (!result.EndOfMessage);
+			string text = Encoding.UTF8.GetString(incoming, 0, length);
+
+			SocketEnvelope envelope = null;
+			try { envelope = JsonUtility.FromJson<SocketEnvelope>(text); } catch (Exception) { }
+			if (envelope == null) continue;
+			if (!string.IsNullOrEmpty(envelope.@event))
+			{
+				// Applied by the caller; Unity APIs are not safe off the main thread.
+				EnqueueSocketMessage(text);
+				continue;
+			}
+			if (IsSocketResponseFor(text, id)) return text;
+		}
 	}
 #endif
 

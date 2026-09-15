@@ -45,6 +45,8 @@ public class PlayerController : MonoBehaviour
 	private float _simZ;
 	private float _accumulator;
 	private bool _simStarted;
+	private bool _clearCoast;
+	private float _clearFlySpeed;
 
 	// Cap catch-up work so a long frame hitch cannot stall the main thread.
 	private const int MaxCatchUpSteps = 8;
@@ -120,13 +122,22 @@ public class PlayerController : MonoBehaviour
 		rb.angularVelocity = Vector3.zero;
 		resumeKinematic = false;
 		if (physicsPaused) rb.isKinematic = true;
-		invincibleManager.ForceFinishInvincible();
-		transform.position = new Vector3(0f, 1f, CameraController.Instance.transform.position.z - 6f);
-		CameraController.Instance.CameraMoveStart();
+		// GamePlayManager.Start can call this before this component's own Start runs.
+		if (invincibleManager != null) invincibleManager.ForceFinishInvincible();
+		if (CameraController.Instance != null)
+		{
+			// The camera stops at the goal on clear and only moves forward; without
+			// rewinding it here _simZ starts at the previous level's goal and every
+			// segment mismatches the server replay.
+			CameraController.Instance.ResetToStart();
+			transform.position = new Vector3(0f, 1f, CameraController.Instance.transform.position.z - 6f);
+			CameraController.Instance.CameraMoveStart();
+		}
 		_startPosition = transform.position.z;
 		_simZ = transform.position.z;
 		_accumulator = 0f;
 		_simStarted = false;
+		_clearCoast = false;
 	}
 
 	public void SetPlayerInitialSpeed(int stageLevel)
@@ -187,10 +198,29 @@ public class PlayerController : MonoBehaviour
 		}
 		else if (GamePlayManager.CurrentState == GameState.LevelClear)
 		{
-			// Cosmetic coast past the goal: the validated trace is already flushed, so
-			// this must not record ticks or earn score.
-			_simZ += ChunkController.Instance.startObstacleInterval * (Speed * Time.deltaTime) / 14f;
-			_accumulator = 0f;
+			// Cosmetic coast straight out past the stopped camera; the validated trace is
+			// already flushed, so this records no ticks and earns no score.
+			if (!_clearCoast)
+			{
+				_clearCoast = true;
+				_accumulator = 0f;
+				_clearFlySpeed = Mathf.Max(Speed, 20f);
+				if (rb != null)
+				{
+					if (!rb.isKinematic)
+					{
+						rb.linearVelocity = Vector3.zero;
+						rb.angularVelocity = Vector3.zero;
+					}
+					rb.isKinematic = true;
+					rb.useGravity = false;
+				}
+			}
+			Vector3 flyPosition = transform.position;
+			flyPosition.z += _clearFlySpeed * Time.deltaTime;
+			transform.SetPositionAndRotation(flyPosition, Quaternion.Euler(0f, 0f, _currentPos * 75f * 0.5f));
+			_simZ = flyPosition.z;
+			return;
 		}
 		else
 		{

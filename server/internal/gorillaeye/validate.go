@@ -97,7 +97,7 @@ func (validator Validator) Validate(run Run, level sim.Level, state sim.State, s
 		return reject(ReasonTooFast, state)
 	}
 
-	serverState, grace := sim.AdvanceGrace(validator.Config, level, state, segment.Inputs)
+	serverState, _ := sim.AdvanceGrace(validator.Config, level, state, segment.Inputs)
 	bananaGain := segment.ClientState.Bananas - state.Bananas
 	diamondGain := segment.ClientState.Diamonds - state.Diamonds
 	// Unity trigger callbacks can report a pickup after the recorder has emitted
@@ -137,9 +137,9 @@ func (validator Validator) Validate(run Run, level sim.Level, state sim.State, s
 		}
 		serverState = immuneState
 	}
-	// A block caught mid-tween can kill on the client a tick before the server
-	// agrees; honour the client's death rather than failing an honest run.
-	if grace && serverState.Alive && !segment.ClientState.Alive {
+	// The client's collision hull kills where the server's coarser one survives, and
+	// claiming a death is never advantageous; honour it rather than failing an honest run.
+	if serverState.Alive && !segment.ClientState.Alive {
 		serverState.Alive = false
 		return Verdict{
 			Accepted:    true,

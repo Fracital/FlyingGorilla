@@ -91,23 +91,21 @@ type HeuristicLimits struct {
 }
 
 func DefaultHeuristicLimits() HeuristicLimits {
-	return HeuristicLimits{MinDistinctValues: 2, MaxChangeRate: 0.5, MinHoldTicks: 2}
+	return HeuristicLimits{MinDistinctValues: 2, MaxChangeRate: 0.5, MinHoldTicks: 1}
 }
 
 // InspectInputs reports why a trace looks synthetic, or "" when it passes.
-// A short final segment is exempt from the distinct-value floor: legitimately
-// finishing a level can take only a handful of held ticks.
+// Holding one value for a whole segment is ordinary play, so only change rate
+// is judged; the replay already proves the run is survivable.
 func InspectInputs(inputs []sim.QuantizedInput, limits HeuristicLimits, fullSegment bool) string {
 	if len(inputs) == 0 {
 		return ReasonBadInputs
 	}
 
-	distinct := map[sim.QuantizedInput]struct{}{}
 	changes := 0
 	shortestHold := len(inputs)
 	currentHold := 1
 	for index, input := range inputs {
-		distinct[input] = struct{}{}
 		if index == 0 {
 			continue
 		}
@@ -122,14 +120,12 @@ func InspectInputs(inputs []sim.QuantizedInput, limits HeuristicLimits, fullSegm
 		currentHold++
 	}
 
-	if fullSegment && len(distinct) < limits.MinDistinctValues {
-		return ReasonInputFlood
-	}
+	// Holding one lane for a whole segment is ordinary play, not a synthetic
+	// trace, and the replay already proves the run is survivable.
 	if float32(changes)/float32(len(inputs)) > limits.MaxChangeRate {
 		return ReasonInputFlood
 	}
-	// Only judge hold length once the trace actually contains a change.
-	if changes > 0 && shortestHold < limits.MinHoldTicks {
+	if changes > 0 && limits.MinHoldTicks > 1 && shortestHold < limits.MinHoldTicks {
 		return ReasonInputFlood
 	}
 	return ""

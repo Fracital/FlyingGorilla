@@ -99,8 +99,11 @@ public static class GorillaEye
 		{
 			return false;
 		}
-		encoded = Encode(Buffer);
-		Buffer.Clear();
+		// A frame hitch can catch up several ticks past SegmentTicks; the server rejects
+		// any non-final segment that is not exactly that long, so keep the remainder.
+		int take = Buffer.Count < SegmentTicks ? Buffer.Count : SegmentTicks;
+		encoded = Encode(Buffer.GetRange(0, take));
+		Buffer.RemoveRange(0, take);
 		_nextSegment++;
 		return true;
 	}

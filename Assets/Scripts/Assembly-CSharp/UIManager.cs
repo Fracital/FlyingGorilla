@@ -1,5 +1,6 @@
 using System.Collections;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 [DefaultExecutionOrder(-10000000)]
@@ -72,9 +73,15 @@ public class UIManager : MonoBehaviour
 	// Requested by the user for desktop/Web play. Delete this method to restore v3.10 input exactly.
 	private void Update()
 	{
-		// Space, middle click in mouse mode, or pressing left + right click at the same time triggers the primary action.
+		// A clicked Button/Toggle keeps UI focus, and Space fires Submit on it -- which
+		// silently flips the level/endless switch. Nothing here uses keyboard UI navigation.
+		if (EventSystem.current != null && EventSystem.current.currentSelectedGameObject != null)
+		{
+			EventSystem.current.SetSelectedGameObject(null);
+		}
+		// Space, middle click, or pressing left + right click at the same time triggers the primary action.
 		bool primaryDown = Input.GetKeyDown(KeyCode.Space)
-			|| (Settings.MouseMode && Input.GetMouseButtonDown(2))
+			|| Input.GetMouseButtonDown(2)
 			|| (Input.GetMouseButton(0) && Input.GetMouseButton(1) && (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1)));
 		if (!primaryDown)
 		{
@@ -85,14 +92,9 @@ public class UIManager : MonoBehaviour
 		{
 			return;
 		}
-		// Every branch below starts a run, so the keyboard/mouse shortcut has to respect
-		// the same locks as the on-screen buttons it stands in for.
-		if (GamePlayManager.ProgressPending
-			|| (RankedApi.Instance != null && (RankedApi.Instance.RunActive || RankedApi.Instance.SettlementPending)))
-		{
-			return;
-		}
-		// End of a cleared level: advance to the next stage.
+		// End of a cleared level: advance to the next stage. StartNextStage and
+		// PrepareLevel apply the run/settlement locks themselves, and the just-finished
+		// run still holds them here, so gating this branch on them never advances.
 		if (GamePlayManager.CurrentState == GameState.LevelClear)
 		{
 			StartNextStage();
@@ -105,6 +107,13 @@ public class UIManager : MonoBehaviour
 			{
 				Retry();
 			}
+			return;
+		}
+		// Every branch below starts a fresh run, so the keyboard/mouse shortcut has to
+		// respect the same locks as the on-screen buttons it stands in for.
+		if (GamePlayManager.ProgressPending
+			|| (RankedApi.Instance != null && (RankedApi.Instance.RunActive || RankedApi.Instance.SettlementPending)))
+		{
 			return;
 		}
 		// Pre-round "how to play" prompt: begin the run.
@@ -135,6 +144,9 @@ public class UIManager : MonoBehaviour
 			return;
 		}
 		isLoadingLevel = true;
+		Debug.Log(string.Format("FGDEBUG PrepareLevel stage={0} serverCleared={1} localCleared={2} rushPercent={3} progressPending={4} runActive={5} settlementPending={6}",
+			GamePlayManager.StageLevel, RankedApi.Instance.ServerClearedLevel, GamePlayManager.LocallyClearedLevel,
+			BananaRushValue.Percent, GamePlayManager.ProgressPending, RankedApi.Instance.RunActive, RankedApi.Instance.SettlementPending));
 		if (GamePlayManager.Instance) GamePlayManager.Instance.SuspendForSceneTransition();
 		// A level load supersedes a pending casino entry; left set, it reopens the casino on the next Title load.
 		TitleManager.IsShowLottery = false;
@@ -157,6 +169,7 @@ public class UIManager : MonoBehaviour
 	private void AcquireRunThenLoad()
 	{
 		int level = GamePlayManager.StageLevel;
+		Debug.Log("FGDEBUG AcquireRunThenLoad requestedLevel=" + level + (level < 1 ? " (unranked: no server run)" : " (ranked)"));
 		if (level < 1)
 		{
 			GorillaEye.Abandon();
@@ -237,9 +250,16 @@ public class UIManager : MonoBehaviour
 
 	public void StartNextStage()
 	{
-		// Settlement is what advances the stage; incrementing here too skipped a level
-		// and could advance on a run the server never credited.
+		SelectNextRankedStage();
 		PrepareLevel();
+	}
+
+	public static void SelectNextRankedStage()
+	{
+		// Re-select from authoritative progress on every next-stage entry.  This is
+		// idempotent after settlement and prevents stale/default stage 0 (endless)
+		// or stage -1 (Banana Rush) from being loaded again.
+		GamePlayManager.SetNextRandomLevel();
 	}
 
 	public void StartEndlessMode()

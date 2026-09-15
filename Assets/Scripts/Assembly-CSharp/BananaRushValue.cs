@@ -25,8 +25,11 @@ public static class BananaRushValue
 		{
 			_isInitialized = true;
 			Percent = PlayerPrefs.GetFloat("BananaRushPercent", 0f);
-			GamePlayManager.OnLevelCleared.AddListener(delegate(int _)
+			GamePlayManager.OnLevelCleared.AddListener(delegate(int level)
 			{
+				// Only ranked clears charge the meter. Banana Rush clears at -1, so
+				// counting it refills the meter the rush just spent.
+				if (level < 1) return;
 				Percent += Random.Range(0, 40);
 				if (Percent >= 100f)
 				{

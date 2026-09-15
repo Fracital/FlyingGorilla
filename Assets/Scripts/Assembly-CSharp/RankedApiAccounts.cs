@@ -1054,6 +1054,8 @@ public sealed partial class RankedApi
 	private static void ReportRejection(string reason)
 	{
 		if (string.IsNullOrEmpty(reason)) return;
+		// The run already counted; a late duplicate submission is not a player-facing failure.
+		if (reason == "run_settled") return;
 		if (GorillaEyeRecorder.Instance != null) GorillaEyeRecorder.Instance.OnRejected(reason);
 		// A rejected run is silently discarded otherwise, so a cleared level just
 		// never counts and the player has no idea why.
