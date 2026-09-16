@@ -274,7 +274,11 @@ func TestWebSocketFullDemoE2E(t *testing.T) {
 			used++
 		}
 		inputs = inputs[:used]
-		body := map[string]any{"run_id": started.RunID, "index": index, "inputs": gorillaeye.EncodeInputs(inputs), "client_state": next, "final": next.Cleared}
+		encodedInputs, err := gorillaeye.EncodeInputsAdaptive(inputs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := map[string]any{"run_id": started.RunID, "index": index, "inputs": encodedInputs, "client_state": next, "final": next.Cleared}
 		mustCall("run.segment", body, &map[string]any{})
 		if index == 0 {
 			mustCall("run.segment", body, &map[string]any{})

@@ -22,6 +22,7 @@ import (
 const (
 	socketVersion          = 1
 	socketSubprotocol      = "fg.v1"
+	socketSubprotocolV2    = "fg.v2"
 	defaultSocketMaxBytes  = 64 << 10
 	defaultSocketQueue     = 32
 	defaultSocketHeartbeat = 20 * time.Second
@@ -48,6 +49,7 @@ type socketCommand struct {
 	Op      string          `json:"op"`
 	Body    json.RawMessage `json:"body,omitempty"`
 	Auth    string          `json:"auth,omitempty"`
+	Binary  bool            `json:"-"`
 }
 
 type socketReply struct {
@@ -78,6 +80,7 @@ type socketGateway struct {
 type socketPeer struct {
 	id        string
 	accountID string
+	bearer    string
 	replies   chan socketReply
 }
 
@@ -155,14 +158,15 @@ func (gateway *socketGateway) ServeHTTP(writer http.ResponseWriter, request *htt
 		return
 	}
 	connection, err := websocket.Accept(writer, request, &websocket.AcceptOptions{
-		Subprotocols:   []string{socketSubprotocol},
+		Subprotocols:   []string{socketSubprotocolV2, socketSubprotocol},
 		OriginPatterns: gateway.config.AllowedOrigins,
 	})
 	if err != nil {
 		return
 	}
-	if connection.Subprotocol() != socketSubprotocol {
-		_ = connection.Close(websocket.StatusPolicyViolation, "fg.v1 subprotocol required")
+	protocol := connection.Subprotocol()
+	if protocol != socketSubprotocol && protocol != socketSubprotocolV2 {
+		_ = connection.Close(websocket.StatusPolicyViolation, "fg.v1 or fg.v2 subprotocol required")
 		return
 	}
 	connection.SetReadLimit(gateway.config.MaxMessageBytes)
@@ -183,10 +187,10 @@ func (gateway *socketGateway) ServeHTTP(writer http.ResponseWriter, request *htt
 	gateway.mutex.Unlock()
 	defer gateway.disconnect(peer)
 	writerDone := make(chan error, 1)
-	go func() { writerDone <- gateway.writeLoop(ctx, connection, replies) }()
+	go func() { writerDone <- gateway.writeLoop(ctx, connection, replies, protocol) }()
 
 	readDone := make(chan error, 1)
-	go func() { readDone <- gateway.readLoop(ctx, connection, peer) }()
+	go func() { readDone <- gateway.readLoop(ctx, connection, peer, protocol) }()
 
 	select {
 	case <-request.Context().Done():
@@ -196,22 +200,36 @@ func (gateway *socketGateway) ServeHTTP(writer http.ResponseWriter, request *htt
 	cancel()
 }
 
-func (gateway *socketGateway) readLoop(ctx context.Context, connection *websocket.Conn, peer *socketPeer) error {
+func (gateway *socketGateway) readLoop(ctx context.Context, connection *websocket.Conn, peer *socketPeer, protocol string) error {
 	for {
 		messageType, payload, err := connection.Read(ctx)
 		if err != nil {
 			return err
 		}
-		if messageType != websocket.MessageText {
-			return connection.Close(websocket.StatusUnsupportedData, "text JSON messages required")
+		var command socketCommand
+		var problem *socketError
+		if protocol == socketSubprotocolV2 {
+			if messageType != websocket.MessageBinary {
+				return connection.Close(websocket.StatusUnsupportedData, "binary fg.v2 messages required")
+			}
+			command, problem = decodeSocketBinaryCommand(payload, gateway.config.MaxMessageBytes)
+		} else {
+			if messageType != websocket.MessageText {
+				return connection.Close(websocket.StatusUnsupportedData, "text JSON messages required")
+			}
+			command, problem = decodeSocketCommand(payload)
 		}
-
-		command, problem := decodeSocketCommand(payload)
 		if problem != nil {
+			if protocol == socketSubprotocolV2 && command.ID == "0" {
+				return connection.Close(websocket.StatusPolicyViolation, problem.Message)
+			}
 			if !gateway.enqueueReply(peer.replies, errorReply(command.ID, problem.Code, problem.Message)) {
 				return connection.Close(websocket.StatusTryAgainLater, "outbound queue full")
 			}
 			continue
+		}
+		if command.Auth == "" {
+			command.Auth = peer.bearer
 		}
 
 		commandCtx, cancel := context.WithTimeout(ctx, gateway.config.CommandTimeout)
@@ -259,6 +277,7 @@ func (gateway *socketGateway) bindPeer(ctx context.Context, peer *socketPeer, be
 	if err != nil {
 		return
 	}
+	peer.bearer = bearer
 	previous, released := gateway.setPeerAccount(peer, principal.AccountID)
 	if released {
 		gateway.abandonOpenRun(previous)
@@ -289,12 +308,15 @@ func (gateway *socketGateway) broadcastPresence(accountID string) {
 		return
 	}
 	gateway.mutex.Lock()
-	defer gateway.mutex.Unlock()
 	holder := gateway.resolvePlayLockLocked(accountID)
+	recipients := make([]*socketPeer, 0, 2)
 	for _, candidate := range gateway.peers {
-		if candidate.accountID != accountID {
-			continue
+		if candidate.accountID == accountID {
+			recipients = append(recipients, candidate)
 		}
+	}
+	gateway.mutex.Unlock()
+	for _, candidate := range recipients {
 		gateway.enqueueReply(candidate.replies, socketReply{
 			Version: socketVersion,
 			Event:   "run.presence",
@@ -338,7 +360,7 @@ func (gateway *socketGateway) abandonOpenRun(accountID string) {
 	}
 }
 
-func (gateway *socketGateway) writeLoop(ctx context.Context, connection *websocket.Conn, replies <-chan socketReply) error {
+func (gateway *socketGateway) writeLoop(ctx context.Context, connection *websocket.Conn, replies <-chan socketReply, protocol string) error {
 	ticker := time.NewTicker(gateway.config.Heartbeat)
 	defer ticker.Stop()
 	for {
@@ -346,12 +368,20 @@ func (gateway *socketGateway) writeLoop(ctx context.Context, connection *websock
 		case <-ctx.Done():
 			return ctx.Err()
 		case reply := <-replies:
-			payload, err := json.Marshal(reply)
+			messageType := websocket.MessageText
+			var payload []byte
+			var err error
+			if protocol == socketSubprotocolV2 {
+				messageType = websocket.MessageBinary
+				payload, err = encodeSocketBinaryReply(reply, gateway.config.MaxMessageBytes)
+			} else {
+				payload, err = json.Marshal(reply)
+			}
 			if err != nil {
 				return err
 			}
 			writeCtx, cancel := context.WithTimeout(ctx, gateway.config.CommandTimeout)
-			err = connection.Write(writeCtx, websocket.MessageText, payload)
+			err = connection.Write(writeCtx, messageType, payload)
 			cancel()
 			if err != nil {
 				return err
@@ -407,9 +437,15 @@ func (gateway *socketGateway) dispatch(ctx context.Context, peer *socketPeer, co
 	}
 	switch command.Op {
 	case "hello":
+		version := socketVersion
+		subprotocol := socketSubprotocol
+		if command.Binary {
+			version = int(socketBinaryVersion)
+			subprotocol = socketSubprotocolV2
+		}
 		return successReply(command.ID, map[string]any{
-			"version":           socketVersion,
-			"subprotocol":       socketSubprotocol,
+			"version":           version,
+			"subprotocol":       subprotocol,
 			"heartbeat_seconds": int(gateway.config.Heartbeat / time.Second),
 			"max_message_bytes": gateway.config.MaxMessageBytes,
 		})

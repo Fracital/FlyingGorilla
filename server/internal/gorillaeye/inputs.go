@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"strings"
 
 	"fg-api/internal/sim"
 )
@@ -29,12 +30,21 @@ const (
 
 var ErrInputsTooLong = errors.New("gorillaeye: input run exceeds the segment length")
 
+const adaptiveInputsPrefix = "~"
+
 // DecodeInputs expands the client's RLE+base64 trace. Each pair is a count
 // byte (1..255) followed by the signed lane value, so a 300-tick segment of
 // held input costs four bytes instead of three hundred.
 func DecodeInputs(encoded string, segmentTicks int) ([]sim.QuantizedInput, error) {
 	if segmentTicks <= 0 {
 		return nil, ErrInputsTooLong
+	}
+	if strings.HasPrefix(encoded, adaptiveInputsPrefix) {
+		raw, err := base64.RawStdEncoding.DecodeString(strings.TrimPrefix(encoded, adaptiveInputsPrefix))
+		if err != nil {
+			return nil, fmt.Errorf("gorillaeye: decode binary inputs: %w", err)
+		}
+		return DecodeBinaryInputs(raw, segmentTicks)
 	}
 	raw, err := base64.RawStdEncoding.DecodeString(encoded)
 	if err != nil {
@@ -68,17 +78,28 @@ func DecodeInputs(encoded string, segmentTicks int) ([]sim.QuantizedInput, error
 
 // EncodeInputs is the inverse of DecodeInputs, used by tests and tooling.
 func EncodeInputs(inputs []sim.QuantizedInput) string {
-	var raw []byte
-	for index := 0; index < len(inputs); {
-		value := inputs[index]
-		count := 1
-		for index+count < len(inputs) && inputs[index+count] == value && count < 255 {
-			count++
-		}
-		raw = append(raw, byte(count), byte(value))
-		index += count
-	}
+	raw := make([]byte, rlePayloadSize(inputs))
+	encodeRLEPayload(raw, inputs)
 	return base64.RawStdEncoding.EncodeToString(raw)
+}
+
+// EncodeInputsAdaptive preserves compact legacy RLE for long holds and uses
+// the bounded binary representation only when it produces a shorter string.
+func EncodeInputsAdaptive(inputs []sim.QuantizedInput) (string, error) {
+	if len(inputs) == 0 {
+		return "", ErrBinaryInputsEmpty
+	}
+	legacyLength := base64.RawStdEncoding.EncodedLen(rlePayloadSize(inputs))
+	_, binaryLength := selectBinaryInputCodec(inputs)
+	adaptiveLength := len(adaptiveInputsPrefix) + base64.RawStdEncoding.EncodedLen(binaryLength)
+	if adaptiveLength < legacyLength {
+		binaryInputs, err := EncodeBinaryInputs(inputs)
+		if err != nil {
+			return "", err
+		}
+		return adaptiveInputsPrefix + base64.RawStdEncoding.EncodeToString(binaryInputs), nil
+	}
+	return EncodeInputs(inputs), nil
 }
 
 // HeuristicLimits bound what a human input trace can look like. They are

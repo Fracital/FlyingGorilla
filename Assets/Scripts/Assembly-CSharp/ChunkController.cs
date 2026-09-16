@@ -116,6 +116,8 @@ public class ChunkController : MonoBehaviour
 	{
 		base.enabled = true;
 		_startAnchorZ = CameraController.Instance.transform.position.z;
+		_backgroundHeadPosition = _startAnchorZ;
+		_backgroundProgress = 0;
 		_obstacleHeadPosition = _startAnchorZ + startDelayChunkDistance;
 		riverMaterial.DOColor(riverColors[NextRange(0, riverColors.Length)], "_Color", 3f);
 		if (_stageLevel >= 1)
@@ -127,10 +129,17 @@ public class ChunkController : MonoBehaviour
 			levelLength = NextRange(1, 6);
 		}
 		backgroundLength = 86 / (int)stagePartsAsset.stageBackgrounds[_chunkBackgroundNum].GetComponent<ChunkBackground>().chunkSize + 2;
-		if (_chunkBackgrounds == null)
+		// Initialize can run again without a scene reload. Reusing the old ring
+		// leaves its head cursor far beyond the reset camera (and can also retain a
+		// different seeded background size), producing a completely empty horizon.
+		if (_chunkBackgrounds != null)
 		{
-			_chunkBackgrounds = new ChunkBackground[backgroundLength];
+			for (int i = 0; i < _chunkBackgrounds.Length; i++)
+			{
+				if (_chunkBackgrounds[i]) Object.Destroy(_chunkBackgrounds[i].gameObject);
+			}
 		}
+		_chunkBackgrounds = new ChunkBackground[backgroundLength];
 		if (_chunkObstacles == null)
 		{
 			_chunkObstacles = new Transform[obstacleLength];
@@ -138,10 +147,7 @@ public class ChunkController : MonoBehaviour
 		_obstacleProgress = 0;
 		for (int i = 0; i < _chunkBackgrounds.Length; i++)
 		{
-			if (!_chunkBackgrounds[i])
-			{
-				UpdateChunkBackground(i);
-			}
+			UpdateChunkBackground(i);
 		}
 		for (int j = 0; j < _chunkObstacles.Length; j++)
 		{

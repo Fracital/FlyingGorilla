@@ -1,4 +1,4 @@
-// fg-demo plays real levels against a live server over fg.v1, proving a normal
+// fg-demo plays real levels against a live server over fg.v2, proving a normal
 // player can progress: it clears consecutive levels and fails on any rejection.
 package main
 
@@ -51,7 +51,7 @@ type segmentReply struct {
 }
 
 func main() {
-	socketURL := flag.String("socket", "ws://127.0.0.1:8787/socket", "fg.v1 socket URL")
+	socketURL := flag.String("socket", "ws://127.0.0.1:8787/socket", "fg.v2 socket URL")
 	configPath := flag.String("config", "config/sim-v1.json", "shipped sim config")
 	levels := flag.Int("levels", 10, "consecutive levels to clear")
 	pace := flag.Bool("pace", true, "sleep each segment's wall-clock duration")
@@ -174,10 +174,14 @@ func playLevel(ctx context.Context, client *wsclient.Client, config sim.Config, 
 		if pace {
 			time.Sleep(segmentDuration * time.Duration(len(inputs)) / time.Duration(started.SegmentTicks))
 		}
+		encodedInputs, err := gorillaeye.EncodeInputsAdaptive(inputs)
+		if err != nil {
+			return 0, fmt.Errorf("encode segment %d: %w", index, err)
+		}
 		var reply segmentReply
 		if err := client.Call(ctx, "run.segment", map[string]any{
 			"run_id": started.RunID, "index": index,
-			"inputs":       gorillaeye.EncodeInputs(inputs),
+			"inputs":       encodedInputs,
 			"client_state": state, "final": len(trace) == 0,
 		}, &reply); err != nil {
 			return 0, fmt.Errorf("segment %d: %w", index, err)

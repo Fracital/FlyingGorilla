@@ -2,8 +2,9 @@ using UnityEngine;
 
 public class PlayerCollision : MonoBehaviour
 {
-	// Banana Rush has no validated run, so pickups ignore the narrow server-matched hull
-	// and sweep the whole lane width: standing anywhere collects all three rows.
+	private const float MiddleLaneThreshold = 0.6f;
+
+	// From the middle lane, sweep far enough to include bananas centred at x = -2 and 2.
 	private static readonly Vector3 BananaRushPickupExtents = new Vector3(2.6f, 1.5f, 1.2f);
 
 	// Sized for the whole lane sweep; a short buffer silently drops bananas behind
@@ -26,12 +27,15 @@ public class PlayerCollision : MonoBehaviour
 
 	private void Update()
 	{
-		if (GamePlayManager.StageLevel != -1 || GamePlayManager.CurrentState != GameState.PlayingLevelMode)
+		bool playing = GamePlayManager.CurrentState == GameState.PlayingLevelMode ||
+			GamePlayManager.CurrentState == GameState.PlayingEndless;
+		PlayerController player = PlayerController.OfThisScene;
+		if (!playing || player == null || Mathf.Abs(player.SimX) > MiddleLaneThreshold)
 		{
 			return;
 		}
-		// Centred on the lane, not the gorilla, so the reach does not shift when it moves.
-		Vector3 center = new Vector3(0f, transform.position.y, transform.position.z);
+		// Keep the sweep centred on the middle lane as the gorilla banks within it.
+		Vector3 center = new Vector3(0f, player.transform.position.y, player.SimZ);
 		int count = Physics.OverlapBoxNonAlloc(center, BananaRushPickupExtents, pickupHits, Quaternion.identity, ~0, QueryTriggerInteraction.Collide);
 		for (int i = 0; i < count; i++)
 		{

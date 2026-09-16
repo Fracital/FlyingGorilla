@@ -68,7 +68,7 @@ table. Without `FG_LOOT_CONFIG`, chests remain owned but cannot be opened.
 | GET `/v1/catalog` | — | `503 catalog_unavailable` |
 | GET `/v1/config` | — | `source`, `values` |
 | GET `/v1/title-data` | — | `config` |
-| GET `/socket` | WebSocket upgrade using `fg.v1` | command/reply stream |
+| GET `/socket` | WebSocket upgrade using `fg.v2` (`fg.v1` compatibility) | command/reply stream |
 | GET `/healthz`, `/readyz` | — | liveness/readiness |
 
 Player fields: `id`, `display_name`, `cleared_level`, `player_rank`,
@@ -89,17 +89,31 @@ Errors are `{"error":{"code":"...","message":"..."}}` with codes including
 Bodies must be strict JSON. Responses are `no-store`. Requests are rate limited
 per client IP, and `X-Real-IP` is only trusted from `FG_TRUSTED_PROXY`.
 
-The compatibility WebSocket uses the `fg.v1` subprotocol. Commands are
-`{"v":1,"id":"...","op":"...","body":{},"auth":"..."}` and replies are
-`{"v":1,"id":"...","ok":true,"body":{}}` or carry an `error`. The gateway
-currently exposes `hello` and `ping`; HTTP product routes remain available while
-operations move behind the socket incrementally. Frames are limited to 64 KiB,
-origins are same-host by default, and the server sends heartbeat pings.
+The game client and headless runner use the `fg.v2` WebSocket subprotocol. Every
+message is a binary frame with a 14-byte big-endian header: `FG` magic (2 bytes),
+version (1), kind (1: command, 2: reply, 3: event), zero flags/reserved bytes (2),
+sequence (4), and payload length (4). The payload remains strict UTF-8 JSON so
+product request and response schemas stay shared with HTTP while framing,
+correlation and input traces avoid text-envelope overhead. The gateway retains
+`fg.v1` during migration, but new clients request `fg.v2` exclusively.
 
-The client persists unsent GorillaEye segments and retries them in order. Tokens
-are stored hashed; registration keys make legacy account creation idempotent,
-while the v2 account system uses short-lived signed access tokens and rotating
-refresh tokens.
+Command payloads contain `op`, `body`, and an optional `auth`. A valid bearer is
+bound to that connection on first use; later commands may omit it until the
+socket reconnects or a different token is supplied. Replies correlate through
+the unsigned 32-bit header sequence, while pushed events use sequence zero.
+Frames are limited to 64 KiB, origins are same-host by default, server writes use
+a bounded queue, and the server sends heartbeat pings. The WebGL bridge accepts
+only binary messages and bounds its receive queue to 64 frames / 4 MiB.
+
+The client persists unsent GorillaEye segments and retries them in order. Input
+traces choose the shortest lossless encoding per segment: legacy count/value
+RLE, raw signed bytes, or eight-sample ZigZag delta blocks with bit-packed widths.
+Adaptive binary traces use a `~`-prefixed unpadded Base64 envelope while the run
+request body remains JSON; the decoder validates tick counts, ranges, canonical
+codec selection, block widths and padding before replay allocation. Tokens are
+stored hashed; registration keys make legacy account creation idempotent, while
+the v2 account system uses short-lived signed access tokens and rotating refresh
+tokens.
 
 ## Configuration
 

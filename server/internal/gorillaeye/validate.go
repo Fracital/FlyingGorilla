@@ -2,6 +2,7 @@ package gorillaeye
 
 import (
 	"errors"
+	"math"
 	"time"
 
 	"fg-api/internal/sim"
@@ -147,6 +148,14 @@ func (validator Validator) Validate(run Run, level sim.Level, state sim.State, s
 			NextSegment: segment.Index + 1,
 			Settled:     true,
 		}
+	}
+	// Unity and Go can land on opposite sides of the goal by a few float32
+	// rounding units after a long run. Honour a final client clear only when the
+	// authoritative replay is alive and already within the normal state
+	// tolerance of the goal; this does not permit skipping a simulation tick.
+	if segment.Final && segment.ClientState.Cleared && serverState.Alive && !serverState.Cleared &&
+		math.Abs(float64(level.GoalZ-serverState.PosZ)) <= float64(validator.Tolerance) {
+		serverState.Cleared = true
 	}
 	if !sim.Matches(serverState, segment.ClientState, validator.Tolerance) {
 		return reject(ReasonReplayMismatch, serverState)

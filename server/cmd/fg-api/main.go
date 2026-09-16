@@ -179,10 +179,13 @@ func run() error {
 		Auth:   authService,
 		Config: *simConfig,
 		Validator: gorillaeye.Validator{
-			Config:    *simConfig,
-			Limits:    gorillaeye.DefaultHeuristicLimits(),
-			Pacing:    gorillaeye.DefaultPacing(),
-			Tolerance: 1e-3,
+			Config: *simConfig,
+			Limits: gorillaeye.DefaultHeuristicLimits(),
+			Pacing: gorillaeye.DefaultPacing(),
+			// Unity and Go both step float32 state, but long runs can accumulate
+			// small cross-runtime rounding differences. Two centimetres remains far
+			// below one simulation tick of travel or a meaningful lane deviation.
+			Tolerance: 0.02,
 		},
 		Secret: runSecret,
 		RunTTL: time.Hour,

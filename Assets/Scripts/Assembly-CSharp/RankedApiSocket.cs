@@ -13,14 +13,31 @@ public sealed partial class RankedApi
 	[Serializable] private sealed class SocketProblem { public string code; public string message; public int status; }
 	[Serializable] private sealed class SocketRunPresence { public bool active; public bool owner; }
 	[Serializable] private sealed class SocketEnvelope { public int v; public string id; public string @event; public bool ok; public SocketProblem error; public SocketRunPresence body; }
+	private static readonly Dictionary<string, string> SocketRoutes = new Dictionary<string, string>
+	{
+		{"GET /config", "config.get"}, {"POST /accounts/anonymous", "auth.anonymous"}, {"POST /auth/login", "auth.login"},
+		{"POST /auth/refresh", "auth.refresh"}, {"POST /auth/logout", "auth.logout"}, {"POST /auth/logout-all", "auth.logout_all"},
+		{"GET /account", "account.get"}, {"PATCH /account", "account.update"}, {"DELETE /account", "account.delete"},
+		{"PATCH /account/username", "account.username"}, {"POST /account/claim", "account.claim"}, {"POST /account/password", "account.password"},
+		{"POST /account/link-device", "account.link_device"}, {"GET /account/sessions", "account.sessions"}, {"GET /me", "state.get"},
+		{"GET /wallet", "wallet.get"}, {"POST /wallet/consume", "wallet.consume"}, {"GET /inventory", "inventory.get"},
+		{"POST /inventory/consume", "inventory.consume"}, {"POST /inventory/open", "inventory.open"}, {"GET /skins", "skins.get"},
+		{"POST /skins/select", "skins.select"}, {"POST /skins/claim", "skins.claim"}, {"POST /skins/upgrade", "skins.upgrade"},
+		{"POST /gatcha/draw", "gatcha.draw"}, {"POST /slot/spin", "slot.spin"}, {"GET /leaderboard", "leaderboard.get"},
+		{"GET /leaderboard/me", "leaderboard.self"}, {"POST /stats/endless", "stats.endless"}, {"POST /stats/slot", "stats.slot"},
+		{"POST /runs/start", "run.start"}, {"POST /runs/bananas", "run.bananas"}
+	};
 
 	private string socketUrl;
 	private int socketState;
 	private string socketFailure;
 	private readonly Queue<string> socketInbox = new Queue<string>();
 	private readonly object socketInboxLock = new object();
+	private readonly byte[] socketReceiveBuffer = new byte[65536];
 	private ClientWebSocket nativeSocket;
 	private int socketCommandID;
+	private string socketBoundBearer;
+	private bool socketBinary;
 	private bool socketDestroyed;
 	private bool socketResyncQueued;
 	private float socketRetryAt;
@@ -29,6 +46,8 @@ public sealed partial class RankedApi
 #if UNITY_WEBGL && !UNITY_EDITOR
 	[DllImport("__Internal")] private static extern int FgSocketConnect(string objectName, string url);
 	[DllImport("__Internal")] private static extern int FgSocketSend(string message);
+	[DllImport("__Internal")] private static extern int FgSocketSendBinary(byte[] message, int messageLength);
+	[DllImport("__Internal")] private static extern int FgSocketReceiveBinary(byte[] target, int targetCapacity);
 	[DllImport("__Internal")] private static extern void FgSocketClose();
 #endif
 
@@ -40,9 +59,10 @@ public sealed partial class RankedApi
 		return scheme + "://" + uri.Authority + "/fg/socket";
 	}
 
-	public void OnFgSocketOpen(string ignored)
+	public void OnFgSocketOpen(string protocol)
 	{
 		socketFailure = null;
+		socketBinary = protocol == "fg.v2";
 		socketState = 2;
 		socketRetryDelay = 1f;
 	}
@@ -98,6 +118,8 @@ public sealed partial class RankedApi
 	public void OnFgSocketClosed(string reason)
 	{
 		socketFailure = string.IsNullOrEmpty(reason) ? "WebSocket closed" : reason;
+		socketBoundBearer = null;
+		socketBinary = false;
 		socketState = 0;
 		socketRetryAt = Time.realtimeSinceStartup + socketRetryDelay;
 	}
@@ -148,6 +170,8 @@ public sealed partial class RankedApi
 	{
 		if (socketState == 2) yield break;
 		socketFailure = null;
+		socketBoundBearer = null;
+		socketBinary = false;
 		ClearSocketMessages();
 		socketState = 1;
 #if UNITY_WEBGL && !UNITY_EDITOR
@@ -168,6 +192,7 @@ public sealed partial class RankedApi
 #else
 		try { nativeSocket?.Dispose(); } catch (Exception) { }
 		nativeSocket = new ClientWebSocket();
+		nativeSocket.Options.AddSubProtocol("fg.v2");
 		nativeSocket.Options.AddSubProtocol("fg.v1");
 		Task connect = nativeSocket.ConnectAsync(new Uri(socketUrl), CancellationToken.None);
 		float deadline = Time.realtimeSinceStartup + 15f;
@@ -179,7 +204,11 @@ public sealed partial class RankedApi
 			try { nativeSocket.Dispose(); } catch (Exception) { }
 			nativeSocket = null;
 		}
-		else socketState = 2;
+		else
+		{
+			socketBinary = nativeSocket.SubProtocol == "fg.v2";
+			socketState = 2;
+		}
 #endif
 	}
 
@@ -197,39 +226,79 @@ public sealed partial class RankedApi
 			yield break;
 		}
 
-		string id = (++socketCommandID).ToString("x") + "_" + Guid.NewGuid().ToString("N").Substring(0, 12);
-		string command = "{\"v\":1,\"id\":\"" + id + "\",\"op\":\"" + operation + "\",\"body\":" + bodyJson;
-		if (!string.IsNullOrEmpty(bearer)) command += ",\"auth\":\"" + JsonEscape(bearer) + "\"";
-		command += "}";
+		uint sequence = unchecked((uint)++socketCommandID);
+		if (sequence == 0) sequence = unchecked((uint)++socketCommandID);
 		bool replaySafe = method == "GET" || bodyJson.Contains("\"idempotency_key\"") || operation == "run.segment";
 
 		for (int attempt = 0; attempt < (replaySafe ? 2 : 1); attempt++)
 		{
 			yield return EnsureSocket();
 			if (socketState != 2) continue;
+			string commandBearer = socketBinary && bearer == socketBoundBearer ? null : bearer;
+			byte[] binaryCommand = socketBinary ? BuildSocketBinaryCommand(sequence, operation, bodyJson, commandBearer) : null;
+			string textCommand = socketBinary ? null : BuildSocketTextCommand(sequence, operation, bodyJson, commandBearer);
 			socketFailure = null;
 			string replyText = null;
 #if UNITY_WEBGL && !UNITY_EDITOR
-			if (FgSocketSend(command) == 0)
+			int sent = socketBinary ? FgSocketSendBinary(binaryCommand, binaryCommand.Length) : FgSocketSend(textCommand);
+			if (sent == 0)
 			{
 				socketState = 0;
 				socketFailure = "Cannot send ranked command";
 				continue;
 			}
 			float deadline = Time.realtimeSinceStartup + 15f;
-			while (!HasSocketMessages() && socketState == 2 && Time.realtimeSinceStartup < deadline) yield return null;
-			string candidate;
-			while (TryDequeueSocketMessage(out candidate))
+			while (socketState == 2 && Time.realtimeSinceStartup < deadline)
 			{
-				if (HandleSocketEvent(candidate)) continue;
-				if (IsSocketResponseFor(candidate, id)) { replyText = candidate; break; }
+				if (!socketBinary)
+				{
+					string candidate;
+					if (!TryDequeueSocketMessage(out candidate))
+					{
+						yield return null;
+						continue;
+					}
+					if (HandleSocketEvent(candidate)) continue;
+					if (IsSocketResponseFor(candidate, sequence.ToString(System.Globalization.CultureInfo.InvariantCulture)))
+					{
+						replyText = candidate;
+						break;
+					}
+					continue;
+				}
+				int length = FgSocketReceiveBinary(socketReceiveBuffer, socketReceiveBuffer.Length);
+				if (length < 0)
+				{
+					socketFailure = "Ranked reply too large";
+					break;
+				}
+				if (length == 0)
+				{
+					yield return null;
+					continue;
+				}
+				if (!TryDecodeSocketBinaryFrame(socketReceiveBuffer, length, out uint receivedSequence, out byte kind, out string payload))
+				{
+					socketFailure = "Invalid ranked service response";
+					break;
+				}
+				if (kind == 3)
+				{
+					HandleSocketBinaryEvent(payload);
+					continue;
+				}
+				if (kind == 2 && receivedSequence == sequence) { replyText = payload; break; }
 			}
 #else
-			Task<string> roundTrip = NativeRoundTrip(command, id);
+			Task<string> roundTrip = NativeRoundTrip(binaryCommand, textCommand, sequence, socketBinary);
 			float deadline = Time.realtimeSinceStartup + 15f;
 			while (!roundTrip.IsCompleted && Time.realtimeSinceStartup < deadline) yield return null;
 			string pendingEvent;
-			while (TryDequeueSocketMessage(out pendingEvent)) HandleSocketEvent(pendingEvent);
+			while (TryDequeueSocketMessage(out pendingEvent))
+			{
+				if (socketBinary) HandleSocketBinaryEvent(pendingEvent);
+				else HandleSocketEvent(pendingEvent);
+			}
 			if (roundTrip.IsCompleted && !roundTrip.IsFaulted) replyText = roundTrip.Result;
 #endif
 			if (string.IsNullOrEmpty(replyText))
@@ -241,10 +310,14 @@ public sealed partial class RankedApi
 
 			SocketEnvelope envelope = null;
 			try { envelope = JsonUtility.FromJson<SocketEnvelope>(replyText); } catch (Exception) { }
-			if (envelope == null || envelope.v != 1 || envelope.id != id)
+			if (envelope == null)
 			{
 				error = "Invalid ranked service response";
 				yield break;
+			}
+			if (socketBinary && !string.IsNullOrEmpty(commandBearer) && (envelope.ok || envelope.error?.code != "unauthorized"))
+			{
+				socketBoundBearer = commandBearer;
 			}
 			if (!envelope.ok)
 			{
@@ -264,39 +337,118 @@ public sealed partial class RankedApi
 	}
 
 #if !UNITY_WEBGL || UNITY_EDITOR
-	private async Task<string> NativeRoundTrip(string command, string id)
+	private async Task<string> NativeRoundTrip(byte[] binaryCommand, string textCommand, uint sequence, bool binaryProtocol)
 	{
-		byte[] outgoing = Encoding.UTF8.GetBytes(command);
-		await nativeSocket.SendAsync(new ArraySegment<byte>(outgoing), WebSocketMessageType.Text, true, CancellationToken.None);
+		byte[] outgoing = binaryProtocol ? binaryCommand : Encoding.UTF8.GetBytes(textCommand);
+		WebSocketMessageType outgoingType = binaryProtocol ? WebSocketMessageType.Binary : WebSocketMessageType.Text;
+		await nativeSocket.SendAsync(new ArraySegment<byte>(outgoing), outgoingType, true, CancellationToken.None);
 		// The server pushes run.presence events on the same socket, so a reply is
 		// not necessarily the next frame.
 		while (true)
 		{
-			byte[] incoming = new byte[65536];
 			int length = 0;
 			WebSocketReceiveResult result;
 			do
 			{
-				result = await nativeSocket.ReceiveAsync(new ArraySegment<byte>(incoming, length, incoming.Length - length), CancellationToken.None);
+				result = await nativeSocket.ReceiveAsync(new ArraySegment<byte>(socketReceiveBuffer, length, socketReceiveBuffer.Length - length), CancellationToken.None);
 				if (result.MessageType == WebSocketMessageType.Close) throw new WebSocketException("Socket closed");
 				length += result.Count;
-				if (length == incoming.Length && !result.EndOfMessage) throw new WebSocketException("Socket reply too large");
+				if (length == socketReceiveBuffer.Length && !result.EndOfMessage) throw new WebSocketException("Socket reply too large");
 			} while (!result.EndOfMessage);
-			string text = Encoding.UTF8.GetString(incoming, 0, length);
-
-			SocketEnvelope envelope = null;
-			try { envelope = JsonUtility.FromJson<SocketEnvelope>(text); } catch (Exception) { }
-			if (envelope == null) continue;
-			if (!string.IsNullOrEmpty(envelope.@event))
+			if (!binaryProtocol)
 			{
-				// Applied by the caller; Unity APIs are not safe off the main thread.
-				EnqueueSocketMessage(text);
+				if (result.MessageType != WebSocketMessageType.Text) throw new WebSocketException("Invalid text socket reply");
+				string text = Encoding.UTF8.GetString(socketReceiveBuffer, 0, length);
+				SocketEnvelope envelope = null;
+				try { envelope = JsonUtility.FromJson<SocketEnvelope>(text); } catch (Exception) { }
+				if (envelope == null) continue;
+				if (!string.IsNullOrEmpty(envelope.@event))
+				{
+					EnqueueSocketMessage(text);
+					continue;
+				}
+				if (IsSocketResponseFor(text, sequence.ToString(System.Globalization.CultureInfo.InvariantCulture))) return text;
 				continue;
 			}
-			if (IsSocketResponseFor(text, id)) return text;
+			if (result.MessageType != WebSocketMessageType.Binary ||
+				!TryDecodeSocketBinaryFrame(socketReceiveBuffer, length, out uint receivedSequence, out byte kind, out string payload))
+			{
+				throw new WebSocketException("Invalid binary socket reply");
+			}
+			if (kind == 3)
+			{
+				// Applied by the caller; Unity APIs are not safe off the main thread.
+				EnqueueSocketMessage(payload);
+				continue;
+			}
+			if (kind == 2 && receivedSequence == sequence) return payload;
 		}
 	}
 #endif
+
+	private static string BuildSocketTextCommand(uint sequence, string operation, string bodyJson, string bearer)
+	{
+		string command = "{\"v\":1,\"id\":\"" + sequence.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+			"\",\"op\":\"" + JsonEscape(operation) + "\",\"body\":" + bodyJson;
+		if (!string.IsNullOrEmpty(bearer)) command += ",\"auth\":\"" + JsonEscape(bearer) + "\"";
+		return command + "}";
+	}
+
+	private static byte[] BuildSocketBinaryCommand(uint sequence, string operation, string bodyJson, string bearer)
+	{
+		string payload = "{\"op\":\"" + JsonEscape(operation) + "\",\"body\":" + bodyJson;
+		if (!string.IsNullOrEmpty(bearer)) payload += ",\"auth\":\"" + JsonEscape(bearer) + "\"";
+		payload += "}";
+		byte[] body = Encoding.UTF8.GetBytes(payload);
+		byte[] frame = new byte[14 + body.Length];
+		frame[0] = (byte)'F';
+		frame[1] = (byte)'G';
+		frame[2] = 2;
+		frame[3] = 1;
+		WriteSocketUInt32(frame, 6, sequence);
+		WriteSocketUInt32(frame, 10, (uint)body.Length);
+		System.Buffer.BlockCopy(body, 0, frame, 14, body.Length);
+		return frame;
+	}
+
+	private static bool TryDecodeSocketBinaryFrame(byte[] frame, int length, out uint sequence, out byte kind, out string payload)
+	{
+		sequence = 0;
+		kind = 0;
+		payload = null;
+		if (frame == null || length < 14 || length > frame.Length || frame[0] != (byte)'F' || frame[1] != (byte)'G' ||
+			frame[2] != 2 || frame[4] != 0 || frame[5] != 0) return false;
+		sequence = ReadSocketUInt32(frame, 6);
+		kind = frame[3];
+		if ((kind == 2 && sequence == 0) || (kind == 3 && sequence != 0) || (kind != 2 && kind != 3)) return false;
+		uint payloadLength = ReadSocketUInt32(frame, 10);
+		if (payloadLength != (uint)(length - 14)) return false;
+		payload = Encoding.UTF8.GetString(frame, 14, (int)payloadLength);
+		return true;
+	}
+
+	private void HandleSocketBinaryEvent(string payload)
+	{
+		SocketEnvelope envelope = null;
+		try { envelope = JsonUtility.FromJson<SocketEnvelope>(payload); } catch (Exception) { }
+		if (envelope == null || envelope.@event != "run.presence" || envelope.body == null) return;
+		RunActive = envelope.body.active && !envelope.body.owner;
+		NotifyAccountChanged();
+	}
+
+	private static void WriteSocketUInt32(byte[] target, int offset, uint value)
+	{
+		target[offset] = (byte)(value >> 24);
+		target[offset + 1] = (byte)(value >> 16);
+		target[offset + 2] = (byte)(value >> 8);
+		target[offset + 3] = (byte)value;
+	}
+
+	private static uint ReadSocketUInt32(byte[] source, int offset)
+	{
+		return ((uint)source[offset] << 24) | ((uint)source[offset + 1] << 16) |
+			((uint)source[offset + 2] << 8) | source[offset + 3];
+	}
 
 	private static bool SocketCommand(string method, string path, object body, out string operation, out string bodyJson)
 	{
@@ -305,20 +457,6 @@ public sealed partial class RankedApi
 		string query = null;
 		int queryIndex = path.IndexOf('?');
 		if (queryIndex >= 0) { cleanPath = path.Substring(0, queryIndex); query = path.Substring(queryIndex + 1); }
-		var routes = new Dictionary<string, string>
-		{
-			{"GET /config", "config.get"}, {"POST /accounts/anonymous", "auth.anonymous"}, {"POST /auth/login", "auth.login"},
-			{"POST /auth/refresh", "auth.refresh"}, {"POST /auth/logout", "auth.logout"}, {"POST /auth/logout-all", "auth.logout_all"},
-			{"GET /account", "account.get"}, {"PATCH /account", "account.update"}, {"DELETE /account", "account.delete"},
-			{"PATCH /account/username", "account.username"}, {"POST /account/claim", "account.claim"}, {"POST /account/password", "account.password"},
-			{"POST /account/link-device", "account.link_device"}, {"GET /account/sessions", "account.sessions"}, {"GET /me", "state.get"},
-			{"GET /wallet", "wallet.get"}, {"POST /wallet/consume", "wallet.consume"}, {"GET /inventory", "inventory.get"},
-			{"POST /inventory/consume", "inventory.consume"}, {"POST /inventory/open", "inventory.open"}, {"GET /skins", "skins.get"},
-			{"POST /skins/select", "skins.select"}, {"POST /skins/claim", "skins.claim"}, {"POST /skins/upgrade", "skins.upgrade"},
-			{"POST /gatcha/draw", "gatcha.draw"}, {"POST /slot/spin", "slot.spin"}, {"GET /leaderboard", "leaderboard.get"},
-			{"GET /leaderboard/me", "leaderboard.self"}, {"POST /stats/endless", "stats.endless"}, {"POST /stats/slot", "stats.slot"},
-			{"POST /runs/start", "run.start"}, {"POST /runs/bananas", "run.bananas"}
-		};
 		if (cleanPath.StartsWith("/account/sessions/", StringComparison.Ordinal) && method == "DELETE")
 		{
 			operation = "account.session.revoke";
@@ -331,7 +469,7 @@ public sealed partial class RankedApi
 			bodyJson = AddJsonString(body, "run_id", cleanPath.Substring(6, cleanPath.Length - 15));
 			return true;
 		}
-		if (!routes.TryGetValue(method + " " + cleanPath, out operation)) { bodyJson = "{}"; return false; }
+		if (!SocketRoutes.TryGetValue(method + " " + cleanPath, out operation)) { bodyJson = "{}"; return false; }
 		bodyJson = query != null ? QueryJson(query) : BodyJson(body);
 		return true;
 	}

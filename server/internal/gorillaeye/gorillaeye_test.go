@@ -452,6 +452,27 @@ func TestValidateFinalSegmentMustReachGoal(t *testing.T) {
 	}
 }
 
+func TestValidateFinalSegmentAllowsGoalBoundaryFloatDrift(t *testing.T) {
+	validator := testValidator()
+	validator.Tolerance = 0.02
+	run := testRun()
+	level := testLevel(validator.Config)
+	state := sim.NewState(validator.Config, level)
+
+	inputs := humanInputs(60)
+	clientState := sim.Advance(validator.Config, level, state, inputs)
+	clientState.PosZ += 0.01
+	clientState.Cleared = true
+	level.GoalZ = clientState.PosZ
+	segment := Segment{Index: 0, Inputs: inputs, ClientState: clientState, Final: true}
+
+	verdict := validator.Validate(run, level, state, segment, segmentDuration(run, 60), time.Now())
+	if !verdict.Accepted || !verdict.Settled || !verdict.ServerState.Cleared {
+		t.Fatalf("goal-boundary final rejected: accepted=%v settled=%v cleared=%v reason=%s",
+			verdict.Accepted, verdict.Settled, verdict.ServerState.Cleared, verdict.Reason)
+	}
+}
+
 func TestInflatedClientScoreCannotReachTheReward(t *testing.T) {
 	validator := testValidator()
 	run := testRun()

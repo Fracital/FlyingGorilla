@@ -102,30 +102,183 @@ public static class GorillaEye
 		// A frame hitch can catch up several ticks past SegmentTicks; the server rejects
 		// any non-final segment that is not exactly that long, so keep the remainder.
 		int take = Buffer.Count < SegmentTicks ? Buffer.Count : SegmentTicks;
-		encoded = Encode(Buffer.GetRange(0, take));
+		encoded = Encode(Buffer, take);
 		Buffer.RemoveRange(0, take);
 		_nextSegment++;
 		return true;
 	}
 
-	// Encode is run-length pairs of (count, value) in base64 without padding,
-	// matching DecodeInputs on the server. Runs cap at 255 per pair.
+	// Encode chooses the shortest lossless representation. Legacy RLE remains
+	// available for held input; adaptive frames use the server's ~ prefix.
 	public static string Encode(List<sbyte> inputs)
 	{
-		var raw = new List<byte>(inputs.Count);
-		for (int index = 0; index < inputs.Count;)
+		return Encode(inputs, inputs.Count);
+	}
+
+	private static string Encode(List<sbyte> inputs, int count)
+	{
+		int legacySize = RlePayloadSize(inputs, count);
+		SelectBinaryCodec(inputs, count, out byte codec, out int binarySize);
+		if (1 + UnpaddedBase64Length(binarySize) < UnpaddedBase64Length(legacySize))
 		{
-			sbyte value = inputs[index];
+			byte[] binary = EncodeBinary(inputs, count, codec, binarySize);
+			return "~" + Unpad(System.Convert.ToBase64String(binary));
+		}
+		return Unpad(System.Convert.ToBase64String(EncodeRle(inputs, count, legacySize)));
+	}
+
+	private static byte[] EncodeRle(List<sbyte> inputs, int inputCount, int size)
+	{
+		byte[] encoded = new byte[size];
+		EncodeRlePayload(encoded, 0, inputs, inputCount);
+		return encoded;
+	}
+
+	private static void SelectBinaryCodec(List<sbyte> inputs, int inputCount, out byte codec, out int size)
+	{
+		const int headerSize = 4;
+		int rawSize = headerSize + inputCount;
+		int rleSize = headerSize + RlePayloadSize(inputs, inputCount);
+		int deltaSize = headerSize + DeltaPayloadSize(inputs, inputCount);
+		codec = 0;
+		size = rawSize;
+		if (rleSize < size)
+		{
+			codec = 1;
+			size = rleSize;
+		}
+		if (deltaSize < size)
+		{
+			codec = 2;
+			size = deltaSize;
+		}
+	}
+
+	private static byte[] EncodeBinary(List<sbyte> inputs, int inputCount, byte codec, int size)
+	{
+		const int headerSize = 4;
+		byte[] encoded = new byte[size];
+		encoded[0] = 1;
+		encoded[1] = codec;
+		encoded[2] = (byte)(inputCount >> 8);
+		encoded[3] = (byte)inputCount;
+		if (codec == 0)
+		{
+			for (int index = 0; index < inputCount; index++)
+			{
+				encoded[headerSize + index] = unchecked((byte)inputs[index]);
+			}
+		}
+		else if (codec == 1)
+		{
+			EncodeRlePayload(encoded, headerSize, inputs, inputCount);
+		}
+		else
+		{
+			EncodeDeltaPayload(encoded, headerSize, inputs, inputCount);
+		}
+		return encoded;
+	}
+
+	private static int UnpaddedBase64Length(int byteCount)
+	{
+		return (byteCount * 8 + 5) / 6;
+	}
+
+	private static int RlePayloadSize(List<sbyte> inputs, int inputCount)
+	{
+		int size = 0;
+		for (int index = 0; index < inputCount;)
+		{
 			int count = 1;
-			while (index + count < inputs.Count && inputs[index + count] == value && count < 255)
+			while (index + count < inputCount && inputs[index + count] == inputs[index] && count < 255)
 			{
 				count++;
 			}
-			raw.Add((byte)count);
-			raw.Add(unchecked((byte)value));
+			size += 2;
 			index += count;
 		}
-		return Unpad(System.Convert.ToBase64String(raw.ToArray()));
+		return size;
+	}
+
+	private static void EncodeRlePayload(byte[] target, int offset, List<sbyte> inputs, int inputCount)
+	{
+		for (int index = 0; index < inputCount;)
+		{
+			int count = 1;
+			while (index + count < inputCount && inputs[index + count] == inputs[index] && count < 255)
+			{
+				count++;
+			}
+			target[offset++] = (byte)count;
+			target[offset++] = unchecked((byte)inputs[index]);
+			index += count;
+		}
+	}
+
+	private static int DeltaPayloadSize(List<sbyte> inputs, int inputCount)
+	{
+		int size = 1;
+		for (int start = 1; start < inputCount; start += 8)
+		{
+			int count = System.Math.Min(8, inputCount - start);
+			int width = DeltaBlockWidth(inputs, start, count);
+			size += 1 + (count * width + 7) / 8;
+		}
+		return size;
+	}
+
+	private static void EncodeDeltaPayload(byte[] target, int offset, List<sbyte> inputs, int inputCount)
+	{
+		target[offset++] = unchecked((byte)inputs[0]);
+		for (int start = 1; start < inputCount; start += 8)
+		{
+			int count = System.Math.Min(8, inputCount - start);
+			int width = DeltaBlockWidth(inputs, start, count);
+			target[offset++] = (byte)(((count - 1) << 4) | width);
+			int bitOffset = 0;
+			for (int index = 0; index < count; index++)
+			{
+				int delta = inputs[start + index] - inputs[start + index - 1];
+				WritePackedBits(target, offset, bitOffset, width, ZigZag(delta));
+				bitOffset += width;
+			}
+			offset += (bitOffset + 7) / 8;
+		}
+	}
+
+	private static int DeltaBlockWidth(List<sbyte> inputs, int start, int count)
+	{
+		uint maximum = 0;
+		for (int index = 0; index < count; index++)
+		{
+			int delta = inputs[start + index] - inputs[start + index - 1];
+			uint encoded = ZigZag(delta);
+			if (encoded > maximum) maximum = encoded;
+		}
+		int width = 0;
+		while (maximum > 0)
+		{
+			width++;
+			maximum >>= 1;
+		}
+		return width;
+	}
+
+	private static void WritePackedBits(byte[] target, int offset, int bitOffset, int width, uint value)
+	{
+		for (int bit = 0; bit < width; bit++)
+		{
+			if ((value & (1u << bit)) != 0)
+			{
+				target[offset + (bitOffset + bit) / 8] |= (byte)(1 << ((bitOffset + bit) % 8));
+			}
+		}
+	}
+
+	private static uint ZigZag(int value)
+	{
+		return unchecked((uint)((value << 1) ^ (value >> 31)));
 	}
 
 	private static string Unpad(string value)
