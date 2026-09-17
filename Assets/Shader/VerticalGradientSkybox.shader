@@ -1,41 +1,116 @@
-﻿// Upgrade NOTE: replaced 'mul(UNITY_MATRIX_MVP,*)' with 'UnityObjectToClipPos(*)'
-
-Shader "SgLib/Skybox/VerticalGradient" {
-	Properties {
-		_ColorHigh ("Color Top", Color) = (1,1,1,1)
-		_ColorLow ("Color Bottom", Color) = (1,1,1,1)
-		_GradientBias ("Gradient Bias", Range(0,1)) = 0.5
+﻿Shader "Flying Gorilla/Six Sided Skybox"
+{
+	Properties
+	{
+		_Tint ("Tint Color", Color) = (0.5, 0.5, 0.5, 0.5)
+		_Exposure ("Exposure", Range(0, 8)) = 1
+		_Rotation ("Rotation", Range(0, 360)) = 0
+		_FrontTex ("Front [+Z]", 2D) = "grey" {}
+		_BackTex ("Back [-Z]", 2D) = "grey" {}
+		_LeftTex ("Left [+X]", 2D) = "grey" {}
+		_RightTex ("Right [-X]", 2D) = "grey" {}
+		_UpTex ("Up [+Y]", 2D) = "grey" {}
+		_DownTex ("Down [-Y]", 2D) = "grey" {}
 	}
-	SubShader {
-		Tags { "Queue"="Background" }
 
-		Pass { 
-		
-			CGPROGRAM
-			// Physically based Standard lighting model, and enable shadows on all light types
+	SubShader
+	{
+		Tags { "Queue" = "Background" "RenderType" = "Background" "PreviewType" = "Skybox" "RenderPipeline" = "UniversalPipeline" }
+		Cull Off
+		ZWrite Off
+
+		Pass
+		{
+			HLSLPROGRAM
 			#pragma vertex vert
 			#pragma fragment frag
-
-			// Use shader model 3.0 target, to get nicer looking lighting
-			#pragma target 3.0
+			#pragma target 2.0
 
 			#include "UnityCG.cginc"
 
-			fixed4 _ColorHigh;
-			fixed4 _ColorLow;
-			fixed _GradientBias;
+			sampler2D _FrontTex;
+			sampler2D _BackTex;
+			sampler2D _LeftTex;
+			sampler2D _RightTex;
+			sampler2D _UpTex;
+			sampler2D _DownTex;
+			half4 _Tint;
+			half _Exposure;
+			float _Rotation;
 
-			float4 vert(appdata_base v) : POSITION {
-                return UnityObjectToClipPos (v.vertex);
-            }
+			struct Attributes
+			{
+				float4 positionOS : POSITION;
+			};
 
-            fixed4 frag(float4 sp:VPOS) : SV_Target {
-            	fixed r = min(_GradientBias, 1 - _GradientBias);
-            	return lerp(_ColorLow, _ColorHigh, smoothstep(_GradientBias - r, _GradientBias + r, sp.y/_ScreenParams.y));
+			struct Varyings
+			{
+				float4 positionCS : SV_POSITION;
+				float3 direction : TEXCOORD0;
+			};
 
-            }
-			ENDCG
+			Varyings vert(Attributes input)
+			{
+				Varyings output;
+				output.positionCS = UnityObjectToClipPos(input.positionOS);
+				output.direction = input.positionOS.xyz;
+				return output;
+			}
+
+			half4 SampleSky(float3 direction)
+			{
+				float radians = _Rotation * 0.01745329252;
+				float sine = sin(radians);
+				float cosine = cos(radians);
+				direction.xz = float2(
+					direction.x * cosine - direction.z * sine,
+					direction.x * sine + direction.z * cosine);
+
+				float3 magnitude = abs(direction);
+				float2 uv;
+
+				if (magnitude.y >= magnitude.x && magnitude.y >= magnitude.z)
+				{
+					if (direction.y > 0)
+					{
+						uv = float2(direction.x, -direction.z) / magnitude.y;
+						return tex2D(_UpTex, uv * 0.5 + 0.5);
+					}
+
+					uv = float2(direction.x, direction.z) / magnitude.y;
+					return tex2D(_DownTex, uv * 0.5 + 0.5);
+				}
+
+				if (magnitude.x >= magnitude.z)
+				{
+					if (direction.x > 0)
+					{
+						uv = float2(-direction.z, direction.y) / magnitude.x;
+						return tex2D(_LeftTex, uv * 0.5 + 0.5);
+					}
+
+					uv = float2(direction.z, direction.y) / magnitude.x;
+					return tex2D(_RightTex, uv * 0.5 + 0.5);
+				}
+
+				if (direction.z > 0)
+				{
+					uv = float2(direction.x, direction.y) / magnitude.z;
+					return tex2D(_FrontTex, uv * 0.5 + 0.5);
+				}
+
+				uv = float2(-direction.x, direction.y) / magnitude.z;
+				return tex2D(_BackTex, uv * 0.5 + 0.5);
+			}
+
+			half4 frag(Varyings input) : SV_Target
+			{
+				half4 color = SampleSky(normalize(input.direction));
+				return color * _Tint * unity_ColorSpaceDouble * _Exposure;
+			}
+			ENDHLSL
 		}
 	}
-	Fallback "Unlit/Color"
+
+	Fallback Off
 }
