@@ -123,10 +123,12 @@ func InspectInputs(inputs []sim.QuantizedInput, limits HeuristicLimits, fullSegm
 		return ReasonBadInputs
 	}
 
+	distinct := make(map[sim.QuantizedInput]struct{}, limits.MinDistinctValues)
 	changes := 0
 	shortestHold := len(inputs)
 	currentHold := 1
 	for index, input := range inputs {
+		distinct[input] = struct{}{}
 		if index == 0 {
 			continue
 		}
@@ -141,8 +143,9 @@ func InspectInputs(inputs []sim.QuantizedInput, limits HeuristicLimits, fullSegm
 		currentHold++
 	}
 
-	// Holding one lane for a whole segment is ordinary play, not a synthetic
-	// trace, and the replay already proves the run is survivable.
+	if fullSegment && len(distinct) < limits.MinDistinctValues {
+		return ReasonInputFlood
+	}
 	if float32(changes)/float32(len(inputs)) > limits.MaxChangeRate {
 		return ReasonInputFlood
 	}

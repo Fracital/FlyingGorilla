@@ -56,7 +56,10 @@ public sealed partial class RankedApi
 		Uri uri;
 		if (!Uri.TryCreate(apiUrl, UriKind.Absolute, out uri)) return "wss://pages.eli.gift/fg/socket";
 		string scheme = uri.Scheme == "http" ? "ws" : "wss";
-		return scheme + "://" + uri.Authority + "/fg/socket";
+		string path = uri.AbsolutePath.TrimEnd('/');
+		if (path.EndsWith("/index.html", StringComparison.OrdinalIgnoreCase))
+			path = path.Substring(0, path.Length - "/index.html".Length);
+		return scheme + "://" + uri.Authority + path + "/socket";
 	}
 
 	public void OnFgSocketOpen(string protocol)
@@ -277,17 +280,17 @@ public sealed partial class RankedApi
 					yield return null;
 					continue;
 				}
-				if (!TryDecodeSocketBinaryFrame(socketReceiveBuffer, length, out uint receivedSequence, out byte kind, out string payload))
+				if (!TryDecodeSocketBinaryFrame(socketReceiveBuffer, length, out uint receivedSequence, out byte kind, out string responsePayload))
 				{
 					socketFailure = "Invalid ranked service response";
 					break;
 				}
 				if (kind == 3)
 				{
-					HandleSocketBinaryEvent(payload);
+					HandleSocketBinaryEvent(responsePayload);
 					continue;
 				}
-				if (kind == 2 && receivedSequence == sequence) { replyText = payload; break; }
+				if (kind == 2 && receivedSequence == sequence) { replyText = responsePayload; break; }
 			}
 #else
 			Task<string> roundTrip = NativeRoundTrip(binaryCommand, textCommand, sequence, socketBinary);

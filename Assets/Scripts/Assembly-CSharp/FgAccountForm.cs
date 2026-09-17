@@ -98,6 +98,7 @@ public class FgAccountForm : MonoBehaviour
 		_onCancel = onCancel;
 		IsOpen = true;
 #if UNITY_WEBGL && !UNITY_EDITOR
+		WebGLInput.captureAllKeyboardInput = false;
 		FgAccountFormOpen(HostObjectName, (int)mode, presetUsername ?? string.Empty,
 			JsonUtility.ToJson(RankedApi.Instance.GetAccountHubSnapshot()));
 #endif
@@ -139,6 +140,7 @@ public class FgAccountForm : MonoBehaviour
 		_onCancel = null;
 #if UNITY_WEBGL && !UNITY_EDITOR
 		FgAccountFormClose();
+		WebGLInput.captureAllKeyboardInput = true;
 #endif
 	}
 
@@ -223,6 +225,9 @@ public class FgAccountForm : MonoBehaviour
 		IsOpen = false;
 		_onSubmit = null;
 		_onCancel = null;
+#if UNITY_WEBGL && !UNITY_EDITOR
+		WebGLInput.captureAllKeyboardInput = true;
+#endif
 		callback?.Invoke();
 	}
 }

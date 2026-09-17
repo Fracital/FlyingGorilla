@@ -43,6 +43,7 @@ public sealed partial class RankedApi : MonoBehaviour
 		public GatchaRequest pending_gatcha;
 		public SkinUpgradeRequest pending_skin_upgrade;
 		public SlotSpinRequest pending_slot_spin;
+		public int pending_slot_level;
 		public BananaClaimRequest pending_bananas;
 		// Account system. registration_key doubles as the device key.
 		public string access_token;
@@ -93,13 +94,17 @@ public sealed partial class RankedApi : MonoBehaviour
 		Uri origin;
 		socketUrl = Uri.TryCreate(Application.absoluteURL, UriKind.Absolute, out origin)
 			&& (origin.Scheme == "http" || origin.Scheme == "https")
-			? DeriveSocketUrl(origin.GetLeftPart(UriPartial.Authority)) : "wss://pages.eli.gift/fg/socket";
+			? DeriveSocketUrl(origin.GetLeftPart(UriPartial.Path)) : "wss://pages.eli.gift/fg/socket";
 #else
 		socketUrl = "wss://pages.eli.gift/fg/socket";
 #endif
 		// Keep the established production namespace so the transport cutover does
 		// not orphan credentials or pending idempotent work already on the device.
 		storageKey = "RankedApi.v1.aHR0cHM6Ly9wYWdlcy5lbGkuZ2lmdC9mZy9hcGkvdjE=";
+#if UNITY_WEBGL && !UNITY_EDITOR
+		if (socketUrl.Contains("/fg/beta/socket"))
+			storageKey = "RankedApi.v1.aHR0cHM6Ly9wYWdlcy5lbGkuZ2lmdC9mZy9iZXRhL2FwaS92MQ==";
+#endif
 		try { saved = JsonUtility.FromJson<SavedState>(PlayerPrefs.GetString(storageKey, "{}")); }
 		catch (Exception) { saved = null; }
 		if (saved == null) saved = new SavedState();

@@ -350,6 +350,7 @@ public sealed partial class RankedApi
 	private IEnumerator RefreshAccountStateJob(Action<string> callback)
 	{
 		yield return EnsureAccountJob();
+		if (error == null) yield return SyncSlot();
 		if (error == null) yield return RefreshProgress();
 		callback?.Invoke(error);
 	}
@@ -576,6 +577,8 @@ public sealed partial class RankedApi
 
 	public void SubmitSlotProgress(int level, Action<string> callback)
 	{
+		saved.pending_slot_level = Mathf.Max(saved.pending_slot_level, Mathf.Clamp(level, 0, 100));
+		Save();
 		Enqueue(SubmitSlotProgressJob(level, callback), callback);
 	}
 
@@ -621,13 +624,22 @@ public sealed partial class RankedApi
 	private IEnumerator SubmitSlotProgressJob(int level, Action<string> callback)
 	{
 		yield return EnsureAccountJob();
-		if (error == null)
-		{
-			yield return AccountRequest("POST", "/stats/slot",
-				new SlotProgressRequest { level = Mathf.Clamp(level, 0, 100), idempotency_key = Secret() }, true, null);
-			if (error == null) yield return RefreshProgress();
-		}
+		if (error == null) yield return SyncSlot();
+		if (error == null) yield return RefreshProgress();
 		callback?.Invoke(error);
+	}
+
+	private IEnumerator SyncSlot()
+	{
+		if (saved.pending_slot_level <= 0) yield break;
+		int level = saved.pending_slot_level;
+		yield return AccountRequest("POST", "/stats/slot",
+			new SlotProgressRequest { level = level, idempotency_key = Secret() }, true, null);
+		if (error == null && saved.pending_slot_level <= level)
+		{
+			saved.pending_slot_level = 0;
+			Save();
+		}
 	}
 
 	public void Login(string username, string password, Action<string> callback)
@@ -656,6 +668,7 @@ public sealed partial class RankedApi
 				saved.pending_gatcha = null;
 				saved.pending_skin_upgrade = null;
 				saved.pending_slot_spin = null;
+				saved.pending_slot_level = 0;
 				if (saved.pending_segments == null) saved.pending_segments = new List<PendingSegment>();
 				else saved.pending_segments.Clear();
 				AdoptSession(reply);
@@ -870,6 +883,7 @@ public sealed partial class RankedApi
 		saved.pending_gatcha = null;
 		saved.pending_skin_upgrade = null;
 		saved.pending_slot_spin = null;
+		saved.pending_slot_level = 0;
 		if (saved.pending_segments == null) saved.pending_segments = new List<PendingSegment>();
 		else saved.pending_segments.Clear();
 		CurrentPlayer = null;

@@ -26,10 +26,12 @@ and inventory.
 
 ### Current state
 
-- Branch `v3.10.0-modded` (HEAD `66ff723`); `main`/`v4` hold an older lineage.
-- Client boots, plays, and is published as WebGL to `https://pages.eli.gift/fg/`.
-- Go backend is implemented and locally tested; live deployment status is
-  intentionally treated as unverified.
+- `v3.10.0-modded` is the main recovery branch; `main`/`v4` hold an older
+  lineage. `v3.10.0-anticheat` is deployed separately as beta.
+- Main is live at `https://pages.eli.gift/fg/`; the anticheat beta is live at
+  `https://pages.eli.gift/fg/beta/`.
+- Both Go APIs are deployed on `giftshop` as isolated services and were verified
+  live on 2026-09-17. See §8 for the exact topology and operating boundary.
 - Working tree normally carries only `Assets/AudioMixerController/AudioMixer.mixer`
   churn (see §7) plus untracked local scratch.
 
@@ -121,6 +123,11 @@ clears it on acknowledgment or on definitive rejection (400/403/404/409/410).
 Editor endpoint: `FlyingGorilla.RankedApiUrl`, default
 `http://127.0.0.1:8787/v1`. In production nginx proxies `^~ /fg/api/` to
 `http://127.0.0.1:8787/`.
+
+In WebGL, the ranked socket path is derived from the page path. A client loaded
+from `/fg/` connects to `/fg/socket`; one loaded from `/fg/beta/` connects to
+`/fg/beta/socket`. Beta also selects a different `PlayerPrefs` storage key, so
+main credentials and pending work are not replayed into beta or vice versa.
 
 ### Leaderboards — faithful to v3.10
 
@@ -341,6 +348,51 @@ committing.
 SSH connection to `giftshop:/opt/fg-api`, cuts over atomically and restarts
 `fg-api.service`.
 
+### Live main/beta topology
+
+Main and beta share only the host-level nginx, PostgreSQL, and Redis daemons.
+They use separate URL namespaces, processes, persistent data, cache namespaces,
+and secrets:
+
+| Resource | Main | Anticheat beta |
+| --- | --- | --- |
+| Branch | `v3.10.0-modded` | `v3.10.0-anticheat` |
+| Client URL | `https://pages.eli.gift/fg/` | `https://pages.eli.gift/fg/beta/` |
+| HTTP API prefix | `/fg/api/` | `/fg/beta/api/` |
+| WebSocket | `/fg/socket` | `/fg/beta/socket` |
+| nginx upstream | `127.0.0.1:8787` | `127.0.0.1:8788` |
+| systemd unit | `fg-api.service` | `fg-api-beta.service` |
+| Binary | `/opt/fg-api/fg-api` | `/opt/fg-api-beta/fg-api` |
+| Environment | `/etc/fg-api/environment` | `/etc/fg-api-beta/environment` |
+| bbolt/runtime dir | `/var/lib/fg-api/` | `/var/lib/fg-api-beta/` |
+| PostgreSQL database | `fg_api` | `fg_api_beta` |
+| Redis logical database | main/default | `1` |
+| Static root | `/var/www/pages.eli.gift/fg/` | `/var/www/pages.eli.gift/fg/beta/` |
+
+Each environment has its own `FG_TOKEN_SECRET` and `FG_RUN_SECRET`. Its
+PostgreSQL database owns accounts, progression, economy, inventory, skins, slot
+state, and validated runs; its Redis database owns sessions and live run state;
+its bbolt file holds the remaining legacy API state. Consequently, beta users,
+tokens, leaderboards, inventory, and in-flight runs cannot affect main. Do not
+copy an environment file, database, Redis keys, bbolt file, or browser storage
+between the two environments.
+
+The checked-in deployment automation is currently **main-specific**:
+
+- `server/deploy/deploy.sh` installs under `/opt/fg-api` and restarts
+  `fg-api.service`.
+- `server/deploy/publish_latest.py` publishes to
+  `/var/www/pages.eli.gift/fg`.
+- Beta was installed as a separate unit and static root; it does not yet have a
+  checked-in beta publisher/deployer.
+
+Never reuse the main scripts for a beta release by changing only the source
+branch. Add or use an explicitly beta-aware path that targets every beta
+resource in the table, validate `nginx -t`, verify both services independently,
+and test the public beta readiness and WebSocket endpoints. A beta deployment
+must never restart `fg-api.service`, write the `fg_api` database, use the main
+Redis logical database, or replace files directly under the main `/fg/` root.
+
 **Do not run it, and do not SSH, restart services, inspect the remote host or send
 production requests unless the user explicitly asks for that exact action.** If a
 deployment fails, stop and report; do not retry or investigate the host.
@@ -377,3 +429,4 @@ Loot config installation is likewise opt-in and separately authorized: place
 | Native libs / metadata | `recovery/lib/arm64-v8a/libil2cpp.so`, `recovery/assets/bin/Data/Managed/Metadata/global-metadata.dat` |
 | Main project (reference only) | `/home/user/src/Flying_Gorilla/Assets/Scripts` |
 | Live site | `https://pages.eli.gift/fg/` |
+| Beta site | `https://pages.eli.gift/fg/beta/` |
