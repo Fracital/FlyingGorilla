@@ -362,6 +362,24 @@ func (service *RunService) segment(writer http.ResponseWriter, request *http.Req
 		body.ClientState.Tick, body.ClientState.PosZ, body.ClientState.Alive, body.ClientState.Cleared, body.ClientState.Bananas,
 		verdict.ServerState.Tick, verdict.ServerState.PosZ, verdict.ServerState.Alive, verdict.ServerState.Cleared,
 		level.GoalZ, runAge)
+	if !verdict.Accepted {
+		diagnostic, _ := json.Marshal(map[string]any{
+			"run_id":        runID,
+			"level":         state.Level,
+			"seed":          strconv.FormatUint(state.Seed, 10),
+			"segment_index": body.Index,
+			"final":         body.Final,
+			"inputs":        body.Inputs,
+			"prior_state":   runStateToSim(state),
+			"client_state":  body.ClientState,
+			"server_state":  verdict.ServerState,
+			"goal_z":        level.GoalZ,
+			"tolerance":     validator.Tolerance,
+			"reason":        verdict.Reason,
+			"config_hash":   hex.EncodeToString(record.LevelConfigHash),
+		})
+		log.Printf("FGREPLAY %s", diagnostic)
+	}
 
 	response := map[string]any{
 		"accepted":     verdict.Accepted,

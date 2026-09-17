@@ -143,6 +143,51 @@ Unity-side GorillaEye golden replays and ranked recovery checks live under
 `Assets/Editor`. Server tests cover replay parity, malformed and synthetic input,
 cumulative pacing, removed statistic routes, and the Postgres leaderboard.
 
+### Replay-mismatch triage
+
+Every rejected segment emits one `FGREPLAY` JSON record to the service journal.
+It contains the run ID, level, seed, exact encoded input segment, state before
+the segment, client-reported state, server-replayed state, goal position,
+tolerance, rejection reason, and simulation configuration hash. It contains no
+access token or registration key. The `runs` table and audit log retain the run
+and rejection reason, but not the trace, so preserve this journal record before
+log rotation.
+
+For the beta service, an authorized operator can capture recent mismatches with:
+
+```bash
+sudo journalctl -u fg-api-beta.service --since "30 minutes ago" -o cat \
+  | grep 'FGREPLAY ' \
+  | sed 's/^.*FGREPLAY //' > replay-mismatches.jsonl
+```
+
+Use the `run_id` to collect the preceding `FGDEBUG run.start` and
+`FGDEBUG run.segment` lines from the same journal window. Do not mix main and
+beta records: they use different services, secrets, databases, Redis namespaces,
+and client builds.
+
+For a level-completion rejection, compare these fields in order:
+
+1. `tick`, `alive`, and `cleared`. A final client clear with an alive server that
+  is farther than `tolerance` from `goal_z` indicates completion timing drift.
+2. `pos_x`, `pos_z`, and `speed`. The first field whose absolute client/server
+  delta exceeds `tolerance` identifies the simulation dimension that diverged.
+3. `prior_state.tick + decoded input count` must equal both resulting ticks. A
+  disagreement points to recorder/segment-boundary handling rather than physics.
+4. Reproduce from `prior_state` using the captured `inputs`, `seed`, and `level`
+  against the configuration identified by `config_hash`. Turn the smallest
+  captured failure into a `server/internal/gorillaeye` regression test before
+  changing tolerance or collision rules.
+
+After a correction, run the targeted checks first, then the complete server
+suite:
+
+```bash
+cd server
+go test ./internal/gorillaeye ./internal/sim -count=1
+go test ./... -count=1
+```
+
 The Unity Editor blocks plain HTTP by default, so the editor endpoint
 (`FlyingGorilla.RankedApiUrl`, default `http://127.0.0.1:8787/v1`) needs an
 approved policy change or a trusted HTTPS endpoint before live editor testing.
