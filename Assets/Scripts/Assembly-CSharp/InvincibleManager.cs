@@ -77,6 +77,19 @@ public class InvincibleManager
 	{
 		fogColor = RenderSettings.fogColor;
 		RenderSettings.fogColor = new Color(0f, 0f, 0f, 1f);
+		Material skybox = RenderSettings.skybox;
+		if (skybox != null)
+		{
+			if ((skybox.hideFlags & HideFlags.DontSave) == 0)
+			{
+				skybox = Object.Instantiate(skybox);
+				skybox.hideFlags = HideFlags.DontSave;
+				RenderSettings.skybox = skybox;
+			}
+			skybox.DOKill();
+			skybox.SetFloat("_Exposure", 3f);
+			skybox.DOFloat(0f, "_Exposure", 0.3f);
+		}
 		startLightRotation = RenderSettings.sun.transform.rotation;
 		RenderSettings.sun.transform.DORotateQuaternion(Quaternion.identity, 0.3f);
 	}
@@ -84,6 +97,11 @@ public class InvincibleManager
 	private void RevertLighting()
 	{
 		RenderSettings.fogColor = fogColor;
+		if (RenderSettings.skybox != null)
+		{
+			RenderSettings.skybox.DOKill();
+			RenderSettings.skybox.SetFloat("_Exposure", 1f);
+		}
 		RenderSettings.sun.transform.DORotateQuaternion(startLightRotation, 1f);
 	}
 }
