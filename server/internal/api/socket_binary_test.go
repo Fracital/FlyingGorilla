@@ -125,6 +125,27 @@ func TestSocketBinaryEventRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSocketBinaryStateChangedEventRoundTrip(t *testing.T) {
+	frame, err := encodeSocketBinaryReply(socketReply{Version: socketVersion, Event: "state.changed", Body: map[string]any{"reason": "slot.spin"}}, defaultSocketMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sequence, kind, payload, problem := decodeSocketBinaryFrame(frame, defaultSocketMaxBytes)
+	if problem != nil {
+		t.Fatalf("decode: %+v", problem)
+	}
+	if sequence != 0 || kind != socketBinaryEvent {
+		t.Fatalf("header = sequence %d kind %d", sequence, kind)
+	}
+	var event socketBinaryReplyPayload
+	if err := json.Unmarshal(payload, &event); err != nil {
+		t.Fatal(err)
+	}
+	if event.Event != "state.changed" || string(event.Body) != `{"reason":"slot.spin"}` {
+		t.Fatalf("event = %+v", event)
+	}
+}
+
 func TestSocketBinaryRejectsMalformedFrames(t *testing.T) {
 	valid, err := encodeSocketBinaryFrame(socketBinaryCommand, 1, []byte(`{"op":"hello"}`), defaultSocketMaxBytes)
 	if err != nil {

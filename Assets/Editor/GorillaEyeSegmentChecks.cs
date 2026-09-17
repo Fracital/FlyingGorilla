@@ -12,6 +12,7 @@ public static class GorillaEyeSegmentChecks
 		public float pos_x;
 		public float pos_z;
 		public float speed;
+		public bool invincible;
 		public bool alive;
 		public bool cleared;
 	}
@@ -38,7 +39,7 @@ public static class GorillaEyeSegmentChecks
 		{
 			for (int tick = 1; tick <= 302; tick++)
 			{
-				GorillaEye.Record(tick * 0.001f, tick, tick * 2f, tick * 3f, tick * 4f);
+				GorillaEye.Record(tick * 0.001f, tick, tick * 2f, tick * 3f, tick * 4f, tick >= 250);
 			}
 
 			Check(GorillaEye.TakeSegment(out int firstIndex, out string firstInputs, out GorillaEye.SegmentState first),
@@ -48,6 +49,7 @@ public static class GorillaEyeSegmentChecks
 			Check(first.Tick == 300, "first segment reported tick " + first.Tick + " instead of 300");
 			Check(first.PosX == 300f && first.PosZ == 600f && first.Speed == 900f,
 				"first segment used state beyond its input boundary");
+			Check(first.Invincible, "first segment lost active invincibility state");
 			Check(GorillaEye.BufferedTicks == 2, "first segment did not retain two catch-up ticks");
 
 			Check(GorillaEye.TakeSegment(out int finalIndex, out string finalInputs, out GorillaEye.SegmentState final),
@@ -66,6 +68,7 @@ public static class GorillaEyeSegmentChecks
 			SerializedState cleared = JsonUtility.FromJson<SerializedState>(GorillaEye.StateJson(terminal, true, true));
 			Check(cleared.tick == 302 && cleared.pos_z == 604f && cleared.alive && cleared.cleared,
 				"clear flags shifted the terminal movement state");
+			Check(cleared.invincible, "serialized state lost active invincibility");
 			SerializedState dead = JsonUtility.FromJson<SerializedState>(GorillaEye.StateJson(terminal, false, false));
 			Check(dead.tick == 302 && dead.pos_z == 604f && !dead.alive && !dead.cleared,
 				"death flags shifted the terminal movement state");
@@ -96,8 +99,8 @@ public static class GorillaEyeSegmentChecks
 				"terminal catch-up flush dropped recorded inputs");
 			Check(!GorillaEye.Active, "terminal catch-up flush left the run active");
 
-			Debug.Log("GorillaEye segment checks passed: catch-up, final, clear, and death state alignment.");
-			return 21;
+			Debug.Log("GorillaEye segment checks passed: invincibility, catch-up, final, clear, and death state alignment.");
+			return 22;
 		}
 		finally
 		{

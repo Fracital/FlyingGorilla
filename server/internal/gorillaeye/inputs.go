@@ -106,13 +106,12 @@ func EncodeInputsAdaptive(inputs []sim.QuantizedInput) (string, error) {
 // deliberately loose: the replay proves the run is survivable, these only
 // catch traces no hand produced.
 type HeuristicLimits struct {
-	MinDistinctValues int     // a whole segment on one exact value is suspicious
-	MaxChangeRate     float32 // fraction of ticks that may change value
-	MinHoldTicks      int     // shortest run length a human sustains
+	MaxChangeRate float32 // fraction of ticks that may change value
+	MinHoldTicks  int     // shortest run length a human sustains
 }
 
 func DefaultHeuristicLimits() HeuristicLimits {
-	return HeuristicLimits{MinDistinctValues: 2, MaxChangeRate: 0.5, MinHoldTicks: 1}
+	return HeuristicLimits{MaxChangeRate: 0.5, MinHoldTicks: 1}
 }
 
 // InspectInputs reports why a trace looks synthetic, or "" when it passes.
@@ -123,12 +122,10 @@ func InspectInputs(inputs []sim.QuantizedInput, limits HeuristicLimits, fullSegm
 		return ReasonBadInputs
 	}
 
-	distinct := make(map[sim.QuantizedInput]struct{}, limits.MinDistinctValues)
 	changes := 0
 	shortestHold := len(inputs)
 	currentHold := 1
 	for index, input := range inputs {
-		distinct[input] = struct{}{}
 		if index == 0 {
 			continue
 		}
@@ -143,9 +140,6 @@ func InspectInputs(inputs []sim.QuantizedInput, limits HeuristicLimits, fullSegm
 		currentHold++
 	}
 
-	if fullSegment && len(distinct) < limits.MinDistinctValues {
-		return ReasonInputFlood
-	}
 	if float32(changes)/float32(len(inputs)) > limits.MaxChangeRate {
 		return ReasonInputFlood
 	}

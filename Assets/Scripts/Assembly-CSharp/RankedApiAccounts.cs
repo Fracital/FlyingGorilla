@@ -328,6 +328,14 @@ public sealed partial class RankedApi
 		Response reply = ParseResponse(payload);
 		if (reply?.player == null || reply.wallet == null || reply.skins == null) { error = "Invalid progress response"; yield break; }
 		CurrentPlayer = reply.player;
+		if (!string.IsNullOrEmpty(reply.player.display_name) && Settings.PlayerName != reply.player.display_name)
+		{
+			saved.registration_name = reply.player.display_name;
+			saved.registration_name_saved = true;
+			Settings.PlayerName = reply.player.display_name;
+			Settings.FinishSetting();
+			PlayfabAuth.DisplayName = reply.player.display_name;
+		}
 		RunActive = reply.active_run;
 		Inventory.PlayerRank = reply.player.player_rank;
 		Inventory.LotteryMachineLevelMax = reply.player.slot_machine_level;

@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
-    <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>{{{ PRODUCT_NAME }}}</title>
     <meta name="description" content="Flying Gorilla - swing, fling and glide as far as you can.">
     <meta name="theme-color" content="#1B7F3B">
@@ -24,7 +24,7 @@
     <meta name="twitter:title" content="{{{ PRODUCT_NAME }}}">
     <meta name="twitter:description" content="Flying Gorilla - swing, fling and glide as far as you can.">
     <meta name="twitter:image" content="TemplateData/icons/icon-512.png">
-    <link rel="stylesheet" href="TemplateData/style.css">
+    <link rel="stylesheet" href="TemplateData/style.css?v=20260917-phone-modal-1">
     <link rel="manifest" href="manifest.webmanifest">
 #if SHOW_DIAGNOSTICS
     <link rel="stylesheet" href="<<<TemplateData/diagnostics.css>>>">
@@ -121,6 +121,39 @@
       var loadingBar = document.querySelector("#unity-loading-bar");
       var progressBarFull = document.querySelector("#unity-progress-bar-full");
       var warningBanner = document.querySelector("#unity-warning");
+
+      function syncVisualViewport() {
+        var viewport = window.visualViewport;
+        var width = Math.round(viewport ? viewport.width : window.innerWidth);
+        var height = Math.round(viewport ? viewport.height : window.innerHeight);
+        var root = document.documentElement;
+        var touch = (navigator.maxTouchPoints || 0) > 0 || window.matchMedia('(pointer: coarse)').matches;
+        root.style.setProperty('--fg-viewport-width', width + 'px');
+        root.style.setProperty('--fg-viewport-height', height + 'px');
+        root.classList.toggle('fg-touch', touch);
+        root.classList.toggle('fg-portrait', width <= height);
+        window.scrollTo(0, 0);
+      }
+
+      syncVisualViewport();
+      window.addEventListener('resize', syncVisualViewport, { passive: true });
+      window.addEventListener('orientationchange', syncVisualViewport, { passive: true });
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', syncVisualViewport, { passive: true });
+        window.visualViewport.addEventListener('scroll', syncVisualViewport, { passive: true });
+      }
+      ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (eventName) {
+        document.addEventListener(eventName, function (event) { event.preventDefault(); }, { passive: false });
+      });
+      document.addEventListener('touchmove', function (event) {
+        if (event.touches && event.touches.length > 1) event.preventDefault();
+      }, { passive: false });
+      document.addEventListener('wheel', function (event) {
+        if (event.ctrlKey) event.preventDefault();
+      }, { passive: false });
+      document.addEventListener('focusout', function () {
+        requestAnimationFrame(syncVisualViewport);
+      });
 
       // Shows a temporary message banner/ribbon for a few seconds, or
       // a permanent error message on top of the canvas if type=='error'.

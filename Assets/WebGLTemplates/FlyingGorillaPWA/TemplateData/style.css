@@ -1,6 +1,6 @@
-body { padding: 0; margin: 0 }
-#unity-container { position: fixed; width: 100%; height: 100%; }
-#unity-canvas { width: 100%; height: 100%; background: {{{ BACKGROUND_COLOR }}}; touch-action: none }
+html, body { position: fixed; inset: 0; width: 100%; height: 100%; padding: 0; margin: 0; overflow: hidden; overscroll-behavior: none; touch-action: none; -webkit-text-size-adjust: 100% }
+#unity-container { position: fixed; left: 0; top: 0; width: var(--fg-viewport-width, 100vw); height: var(--fg-viewport-height, 100dvh); overflow: hidden; }
+#unity-canvas { display: block; width: 100%; height: 100%; background: {{{ BACKGROUND_COLOR }}}; touch-action: none }
 #unity-loading-bar { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: none }
 #unity-logo { width: 154px; height: 130px; background: url('unity-logo-{{{ SPLASH_SCREEN_STYLE.toLowerCase() }}}.png') no-repeat center }
 #unity-progress-bar-empty { margin-left: auto; margin-right: auto; width: 141px; height: 18px; margin-top: 10px; background: url('progress-bar-empty-{{{ SPLASH_SCREEN_STYLE.toLowerCase() }}}.png') no-repeat center }
@@ -50,4 +50,42 @@ button.fg-account-link { align-self: stretch; width: 100%; margin: 0; min-height
 @keyframes fg-account-backdrop-out { to { background-color: rgba(0, 0, 0, 0) } }
 @keyframes fg-account-card-out { to { opacity: 0; transform: translateY(8px) scale(.98) } }
 @media (max-height: 420px) { #fg-account-overlay { align-items: flex-start; overflow-y: auto } #fg-account-form { margin-top: 28px; max-height: none } }
+@media (max-width: 600px) {
+	#fg-account-overlay { padding: max(30px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
+	#fg-account-form { width: min(94vw, 440px); max-height: calc(var(--fg-viewport-height, 100dvh) - 42px); gap: 11px; padding: 48px 16px 16px; }
+	#fg-account-form h2 { font-size: 18px; line-height: 24px; }
+	.fg-account-profile strong, .fg-account-profile > span { font-size: 14px; line-height: 18px; }
+	#fg-account-form input { height: 44px; font-size: 16px; line-height: 20px; }
+	#fg-account-form button { min-height: 42px; font-size: 14px; line-height: 18px; }
+	#fg-account-error, #fg-account-notice, .fg-account-confirm { font-size: 13px; line-height: 17px; }
+}
+@media (orientation: portrait) and (max-width: 600px) {
+	#fg-account-overlay { align-items: safe center; overflow-x: hidden; overflow-y: auto; }
+	#fg-account-form { flex: 0 0 auto; width: calc(var(--fg-viewport-width, 100vw) - 24px); max-width: none; max-height: none; margin: auto 0; overflow: visible; padding: 46px 14px 14px; }
+	.fg-account-actions { display: grid; grid-template-columns: 1fr 1fr; }
+	.fg-account-management, .fg-account-confirm { grid-template-columns: 1fr; }
+	.fg-account-confirm p { grid-column: 1; }
+	.fg-account-session { align-items: stretch; flex-direction: column; }
+	.fg-account-session button { width: 100%; }
+}
+/* Touch portrait fallback also covers browsers using a desktop-sized layout viewport. */
+html.fg-touch.fg-portrait #fg-account-overlay { align-items: safe center; overflow-x: hidden; overflow-y: auto; padding: max(clamp(30px, 7.5vw, 72px), env(safe-area-inset-top)) max(clamp(12px, 3vw, 30px), env(safe-area-inset-right)) max(clamp(12px, 3vw, 30px), env(safe-area-inset-bottom)) max(clamp(12px, 3vw, 30px), env(safe-area-inset-left)); }
+html.fg-touch.fg-portrait #fg-account-form { flex: 0 0 auto; width: 100%; max-width: none; max-height: none; margin: auto 0; gap: clamp(11px, 2.8vw, 27px); overflow: visible; padding: clamp(48px, 12.2vw, 110px) clamp(16px, 4vw, 38px) clamp(16px, 4vw, 38px); border-radius: clamp(5px, 1.3vw, 12px); }
+html.fg-touch.fg-portrait .fg-account-logo { top: max(-75px, -9.7vw); width: clamp(75px, 19vw, 150px); height: clamp(75px, 19vw, 150px); border-width: clamp(3px, .75vw, 7px); border-radius: clamp(15px, 3.8vw, 30px); }
+html.fg-touch.fg-portrait #fg-account-form h2 { font-size: clamp(18px, 4.6vw, 44px); line-height: 1.3; }
+html.fg-touch.fg-portrait .fg-account-panel { gap: clamp(8px, 2vw, 20px); }
+html.fg-touch.fg-portrait .fg-account-profile { min-height: clamp(42px, 10.7vw, 100px); gap: clamp(2px, .5vw, 5px); }
+html.fg-touch.fg-portrait .fg-account-profile strong,
+html.fg-touch.fg-portrait .fg-account-profile > span { font-size: clamp(14px, 3.6vw, 34px); line-height: 1.3; }
+html.fg-touch.fg-portrait #fg-account-form input { height: clamp(46px, 11.7vw, 110px); padding: clamp(9px, 2.3vw, 22px); font-size: clamp(16px, 4.1vw, 39px); line-height: 1.25; border-radius: clamp(4px, 1vw, 10px); }
+html.fg-touch.fg-portrait #fg-account-form button { min-height: clamp(46px, 11.7vw, 110px); padding: clamp(8px, 2vw, 20px); font-size: clamp(15px, 3.8vw, 36px); line-height: 1.25; border-radius: clamp(4px, 1vw, 10px); }
+html.fg-touch.fg-portrait #fg-account-error,
+html.fg-touch.fg-portrait #fg-account-notice,
+html.fg-touch.fg-portrait .fg-account-confirm { font-size: clamp(13px, 3.3vw, 31px); line-height: 1.3; }
+html.fg-touch.fg-portrait .fg-account-actions { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(7px, 1.8vw, 17px); }
+html.fg-touch.fg-portrait .fg-account-management,
+html.fg-touch.fg-portrait .fg-account-confirm { grid-template-columns: 1fr; gap: clamp(7px, 1.8vw, 17px); }
+html.fg-touch.fg-portrait .fg-account-confirm p { grid-column: 1; }
+html.fg-touch.fg-portrait .fg-account-session { align-items: stretch; flex-direction: column; }
+html.fg-touch.fg-portrait .fg-account-session button { width: 100%; }
 @media (prefers-reduced-motion: reduce) { #fg-account-overlay, #fg-account-form { animation-duration: 1ms } }

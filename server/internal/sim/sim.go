@@ -13,6 +13,9 @@ type State struct {
 	Diamonds int     `json:"diamonds"`
 	Alive    bool    `json:"alive"`
 	Cleared  bool    `json:"cleared"`
+	// Invincible is the client's active collision-immunity state at this tick.
+	// It is reported explicitly because activation can carry across level runs.
+	Invincible bool `json:"invincible"`
 	// Invincibility windows the server has already honoured this run.
 	Immunities int `json:"immunities"`
 	// ImmunityUntilTick keeps one client invincibility window alive across

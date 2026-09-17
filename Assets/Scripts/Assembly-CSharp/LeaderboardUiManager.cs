@@ -24,9 +24,21 @@ public class LeaderboardUiManager : MonoBehaviour
 	private string currentLeaderboardName;
 	private int requestVersion;
 
+	private void OnEnable()
+	{
+		RankedApi.AccountChanged += HandleAccountChanged;
+	}
+
 	private void OnDisable()
 	{
+		RankedApi.AccountChanged -= HandleAccountChanged;
 		requestVersion++;
+	}
+
+	private void HandleAccountChanged()
+	{
+		if (isActiveAndEnabled && !string.IsNullOrEmpty(currentLeaderboardName))
+			UpdateLeaderBoard(currentLeaderboardName);
 	}
 
 	private void Start()

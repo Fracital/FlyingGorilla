@@ -241,7 +241,7 @@ public class PlayerController : MonoBehaviour
 		Speed = CalcPlayerSpeed();
 		Score.Earn(dt * Speed * 0.1f);
 		_simZ += ChunkController.Instance.startObstacleInterval * (Speed * dt) / 14f;
-		GorillaEye.Record(inputX, _currentPos, _simZ, Speed, Score.GetScore());
+		GorillaEye.Record(inputX, _currentPos, _simZ, Speed, Score.GetScore(), IsInvincible());
 		// The goal trigger fires off the extrapolated render position, which is ahead
 		// of _simZ; the server only sees whole ticks and would reject the clear.
 		if (GorillaEye.Active && ChunkController.Instance.stageMode == GameMode.SeedStage &&

@@ -14,6 +14,7 @@ public static class GorillaEye
 		public float Score;
 		public int Bananas;
 		public int Diamonds;
+		public bool Invincible;
 	}
 
 	public const int DefaultTickRate = 60;
@@ -94,7 +95,7 @@ public static class GorillaEye
 	}
 
 	// Record buffers one tick of input. Returns true when a full segment is ready.
-	public static bool Record(float inputX, float posX, float posZ, float speed, float score)
+	public static bool Record(float inputX, float posX, float posZ, float speed, float score, bool invincible = false)
 	{
 		if (!Active)
 		{
@@ -111,6 +112,7 @@ public static class GorillaEye
 			Score = score,
 			Bananas = BananasCollected,
 			Diamonds = DiamondsCollected,
+			Invincible = invincible,
 		});
 		return Buffer.Count >= SegmentTicks;
 	}
@@ -333,6 +335,7 @@ public static class GorillaEye
 		json.Append(",\"score\":").Append(Round(state.Score));
 		json.Append(",\"bananas\":").Append(state.Bananas);
 		json.Append(",\"diamonds\":").Append(state.Diamonds);
+		json.Append(",\"invincible\":").Append(state.Invincible ? "true" : "false");
 		json.Append(",\"alive\":").Append(alive ? "true" : "false");
 		json.Append(",\"cleared\":").Append(cleared ? "true" : "false").Append('}');
 		return json.ToString();

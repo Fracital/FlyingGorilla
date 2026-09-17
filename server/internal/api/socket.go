@@ -250,6 +250,9 @@ func (gateway *socketGateway) readLoop(ctx context.Context, connection *websocke
 		if !gateway.enqueueReply(peer.replies, reply) {
 			return connection.Close(websocket.StatusTryAgainLater, "outbound queue full")
 		}
+		if reply.OK && changesAccountState(command) {
+			gateway.broadcastStateChanged(peer.accountID, peer.id, command.Op)
+		}
 		if command.Op == "run.start" || endsRun(command) {
 			gateway.broadcastPresence(peer.accountID)
 		}
@@ -265,6 +268,21 @@ func endsRun(command socketCommand) bool {
 		Final bool `json:"final"`
 	}
 	return json.Unmarshal(command.Body, &segment) == nil && segment.Final
+}
+
+func changesAccountState(command socketCommand) bool {
+	switch command.Op {
+	case "account.update", "account.username", "account.claim",
+		"wallet.consume", "inventory.consume", "inventory.open",
+		"skins.select", "skins.claim", "skins.upgrade",
+		"gatcha.draw", "slot.spin", "stats.endless", "stats.slot",
+		"run.bananas":
+		return true
+	case "run.segment":
+		return endsRun(command)
+	default:
+		return false
+	}
 }
 
 func (gateway *socketGateway) bindPeer(ctx context.Context, peer *socketPeer, bearer string) {
@@ -324,6 +342,27 @@ func (gateway *socketGateway) broadcastPresence(accountID string) {
 				"active": holder != "",
 				"owner":  holder != "" && candidate.id == holder,
 			},
+		})
+	}
+}
+
+func (gateway *socketGateway) broadcastStateChanged(accountID, sourcePeerID, reason string) {
+	if accountID == "" {
+		return
+	}
+	gateway.mutex.Lock()
+	recipients := make([]*socketPeer, 0, 1)
+	for _, candidate := range gateway.peers {
+		if candidate.accountID == accountID && candidate.id != sourcePeerID {
+			recipients = append(recipients, candidate)
+		}
+	}
+	gateway.mutex.Unlock()
+	for _, candidate := range recipients {
+		gateway.enqueueReply(candidate.replies, socketReply{
+			Version: socketVersion,
+			Event:   "state.changed",
+			Body:    map[string]any{"reason": reason},
 		})
 	}
 }

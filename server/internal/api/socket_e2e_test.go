@@ -301,7 +301,13 @@ func TestWebSocketFullDemoE2E(t *testing.T) {
 	if presence.Active {
 		t.Fatalf("settlement did not release other device: %+v", presence)
 	}
-	mustCall("leaderboard.self", map[string]any{"mode": "level"}, &map[string]any{})
+	var self struct {
+		Entry *Entry `json:"entry"`
+	}
+	mustCall("leaderboard.self", map[string]any{"mode": "level"}, &self)
+	if self.Entry == nil || self.Entry.PlayerID != accountID || self.Entry.Position < 1 || self.Entry.Score != 1 {
+		t.Fatalf("settled clear missing from self leaderboard: %+v", self.Entry)
+	}
 
 	var login struct {
 		Tokens tokenPair `json:"tokens"`

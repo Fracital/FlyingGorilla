@@ -146,11 +146,6 @@ func TestInspectInputsAcceptsHumanTrace(t *testing.T) {
 }
 
 func TestInspectInputsRejectsSyntheticTraces(t *testing.T) {
-	flat := make([]sim.QuantizedInput, 300)
-	if reason := InspectInputs(flat, DefaultHeuristicLimits(), true); reason != ReasonInputFlood {
-		t.Fatalf("all-zero trace: got %q", reason)
-	}
-
 	alternating := make([]sim.QuantizedInput, 300)
 	for index := range alternating {
 		if index%2 == 0 {
@@ -168,17 +163,17 @@ func TestInspectInputsRejectsSyntheticTraces(t *testing.T) {
 	}
 }
 
-// A short finishing segment may legitimately be a single held value.
-func TestInspectInputsExemptsShortFinalSegment(t *testing.T) {
-	short := make([]sim.QuantizedInput, 12)
-	for index := range short {
-		short[index] = 100
-	}
-	if reason := InspectInputs(short, DefaultHeuristicLimits(), false); reason != "" {
-		t.Fatalf("short final segment rejected as %s", reason)
-	}
-	if reason := InspectInputs(short, DefaultHeuristicLimits(), true); reason != ReasonInputFlood {
-		t.Fatalf("full segment of one value should fail, got %q", reason)
+func TestInspectInputsAcceptsSteadyInput(t *testing.T) {
+	for _, length := range []int{12, 300} {
+		for _, value := range []sim.QuantizedInput{0, 100, -100} {
+			inputs := make([]sim.QuantizedInput, length)
+			for index := range inputs {
+				inputs[index] = value
+			}
+			if reason := InspectInputs(inputs, DefaultHeuristicLimits(), length == 300); reason != "" {
+				t.Fatalf("%d ticks held at %d rejected as %s", length, value, reason)
+			}
+		}
 	}
 }
 
@@ -242,6 +237,40 @@ func TestValidateRejectsUnreportedDeath(t *testing.T) {
 	verdict := validator.Validate(run, level, state, segment, segmentDuration(run, 300), time.Now())
 	if verdict.Accepted || verdict.Reason != ReasonDeathDetected {
 		t.Fatalf("got accepted=%v reason=%s", verdict.Accepted, verdict.Reason)
+	}
+}
+
+func TestValidateHonoursReportedActiveInvincibilityWithCarriedCharge(t *testing.T) {
+	validator := testValidator()
+	run := testRun()
+	level := testLevel(validator.Config)
+	state := sim.NewState(validator.Config, level)
+	state.Tick = 600
+	state.Bananas = 2
+
+	inputs := make([]sim.QuantizedInput, 300)
+	for index := range inputs {
+		inputs[index] = -100
+		if index%12 < 4 {
+			inputs[index] = -80
+		}
+	}
+	if normal := sim.Advance(validator.Config, level, state, inputs); normal.Alive {
+		t.Fatal("regression trace must kill a non-invincible player")
+	}
+
+	claimed := sim.AdvanceImmune(validator.Config, level, state, inputs)
+	claimed.Bananas = 8
+	claimed.Invincible = true
+	verdict := validator.Validate(run, level, state,
+		Segment{Index: 2, Inputs: inputs, ClientState: claimed},
+		segmentDuration(run, state.Tick+len(inputs)), time.Now())
+	if !verdict.Accepted {
+		t.Fatalf("active client invincibility was rejected: %s", verdict.Reason)
+	}
+	if !verdict.ServerState.Invincible || verdict.ServerState.ImmunityUntilTick <= state.Tick {
+		t.Fatalf("active window was not carried: invincible=%v until=%d",
+			verdict.ServerState.Invincible, verdict.ServerState.ImmunityUntilTick)
 	}
 }
 
@@ -370,6 +399,35 @@ func TestValidateAcceptsEmptyFinalDeathMarker(t *testing.T) {
 	}, segmentDuration(run, state.Tick), time.Now())
 	if !verdict.Accepted || !verdict.Settled || verdict.ServerState.Alive {
 		t.Fatalf("empty final death marker: %+v", verdict)
+	}
+}
+
+func TestValidateAcceptsLaterClientDeath(t *testing.T) {
+	validator := testValidator()
+	run := testRun()
+	level := testLevel(validator.Config)
+	state := sim.NewState(validator.Config, level)
+	inputs := make([]sim.QuantizedInput, 300)
+	for index := range inputs {
+		inputs[index] = -100
+		if index%12 < 4 {
+			inputs[index] = -80
+		}
+	}
+	serverDeath := sim.Advance(validator.Config, level, state, inputs)
+	if serverDeath.Alive {
+		t.Fatal("setup trace must kill the server replay")
+	}
+	clientDeath := serverDeath
+	clientDeath.Tick = state.Tick + len(inputs)
+	clientDeath.PosZ += 10
+	clientDeath.Alive = false
+
+	verdict := validator.Validate(run, level, state, Segment{
+		Index: 0, Inputs: inputs, ClientState: clientDeath, Final: true,
+	}, segmentDuration(run, len(inputs)), time.Now())
+	if !verdict.Accepted || !verdict.Settled || verdict.Reason != "" || verdict.ServerState.Alive {
+		t.Fatalf("later honest client death rejected: %+v", verdict)
 	}
 }
 

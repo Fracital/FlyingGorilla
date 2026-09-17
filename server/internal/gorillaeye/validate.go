@@ -116,11 +116,13 @@ func (validator Validator) Validate(run Run, level sim.Level, state sim.State, s
 	}
 
 	// Bananas charge an invincibility window that lets the client smash blocks
-	// instead of dying; the server cannot time its start from inputs alone, so
-	// re-replay ignoring obstacles before calling an honest survival a death.
+	// instead of dying. Charge carries across level runs, so banana totals from
+	// this run cannot reconstruct an already-active client window. Honour the
+	// explicit tick-boundary state while keeping normal false-survival checks.
 	if !serverState.Alive && segment.ClientState.Alive {
 		activeImmunity := state.Tick < state.ImmunityUntilTick
-		if !activeImmunity && segment.ClientState.Bananas/invincibleBananas <= state.Immunities {
+		reportedInvincible := state.Invincible || segment.ClientState.Invincible
+		if !activeImmunity && !reportedInvincible && segment.ClientState.Bananas/invincibleBananas <= state.Immunities {
 			return reject(ReasonDeathDetected, serverState)
 		}
 		immuneState := sim.AdvanceImmune(validator.Config, level, state, segment.Inputs)
@@ -138,10 +140,22 @@ func (validator Validator) Validate(run Run, level sim.Level, state sim.State, s
 		}
 		serverState = immuneState
 	}
+	serverState.Invincible = segment.ClientState.Invincible
 	// The client's collision hull kills where the server's coarser one survives, and
 	// claiming a death is never advantageous; honour it rather than failing an honest run.
 	if serverState.Alive && !segment.ClientState.Alive {
 		serverState.Alive = false
+		return Verdict{
+			Accepted:    true,
+			ServerState: serverState,
+			NextSegment: segment.Index + 1,
+			Settled:     true,
+		}
+	}
+	// Both collision hulls detected a terminal death. Their exact contact tick and
+	// position may differ because the server hull is deliberately approximate;
+	// claiming a later death cannot advance progression, so settle the server loss.
+	if !serverState.Alive && !segment.ClientState.Alive && segment.Final {
 		return Verdict{
 			Accepted:    true,
 			ServerState: serverState,

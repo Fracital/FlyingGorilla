@@ -88,7 +88,10 @@ public class InvincibleManager
 			}
 			skybox.DOKill();
 			skybox.SetFloat("_Exposure", 3f);
-			skybox.DOFloat(0f, "_Exposure", 0.3f);
+			// Returning to zero blanks the skybox until invincibility ends, which is
+			// especially visible as a flash when the level clears. Settle at the
+			// scene's normal exposure instead.
+			skybox.DOFloat(1f, "_Exposure", 0.3f);
 		}
 		startLightRotation = RenderSettings.sun.transform.rotation;
 		RenderSettings.sun.transform.DORotateQuaternion(Quaternion.identity, 0.3f);

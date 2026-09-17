@@ -210,3 +210,43 @@ func TestSocketSameAccountRebindKeepsPlayLock(t *testing.T) {
 		t.Fatalf("same-account rebind lost play lock: holder %q", holder)
 	}
 }
+
+func TestSocketStateChangedOnlyReachesSiblingDevices(t *testing.T) {
+	gateway := newSocketGateway(nil, socketConfig{})
+	source := &socketPeer{id: "source", accountID: "account-1", replies: make(chan socketReply, 1)}
+	sibling := &socketPeer{id: "sibling", accountID: "account-1", replies: make(chan socketReply, 1)}
+	unrelated := &socketPeer{id: "unrelated", accountID: "account-2", replies: make(chan socketReply, 1)}
+	gateway.peers[source.id] = source
+	gateway.peers[sibling.id] = sibling
+	gateway.peers[unrelated.id] = unrelated
+
+	gateway.broadcastStateChanged("account-1", source.id, "slot.spin")
+	event := <-sibling.replies
+	if event.Event != "state.changed" {
+		t.Fatalf("sibling event = %+v", event)
+	}
+	body, ok := event.Body.(map[string]any)
+	if !ok || body["reason"] != "slot.spin" {
+		t.Fatalf("sibling body = %#v", event.Body)
+	}
+	if len(source.replies) != 0 || len(unrelated.replies) != 0 {
+		t.Fatal("state event leaked to the source or an unrelated account")
+	}
+}
+
+func TestSocketAccountStateMutationClassification(t *testing.T) {
+	for _, operation := range []string{"account.update", "slot.spin", "run.bananas", "wallet.consume", "inventory.consume", "gatcha.draw"} {
+		if !changesAccountState(socketCommand{Op: operation}) {
+			t.Fatalf("%s should invalidate sibling account state", operation)
+		}
+	}
+	if changesAccountState(socketCommand{Op: "wallet.get"}) {
+		t.Fatal("wallet.get must not invalidate sibling account state")
+	}
+	if changesAccountState(socketCommand{Op: "run.segment", Body: json.RawMessage(`{"final":false}`)}) {
+		t.Fatal("non-final run segment must not invalidate sibling account state")
+	}
+	if !changesAccountState(socketCommand{Op: "run.segment", Body: json.RawMessage(`{"final":true}`)}) {
+		t.Fatal("final run segment should invalidate sibling account state")
+	}
+}

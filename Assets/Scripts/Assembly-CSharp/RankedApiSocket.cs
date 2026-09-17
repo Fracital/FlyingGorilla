@@ -40,6 +40,7 @@ public sealed partial class RankedApi
 	private bool socketBinary;
 	private bool socketDestroyed;
 	private bool socketResyncQueued;
+	private bool socketStateRefreshQueued;
 	private float socketRetryAt;
 	private float socketRetryDelay = 1f;
 
@@ -105,10 +106,34 @@ public sealed partial class RankedApi
 	{
 		SocketEnvelope envelope = null;
 		try { envelope = JsonUtility.FromJson<SocketEnvelope>(message); } catch (Exception) { }
-		if (envelope == null || envelope.v != 1 || envelope.@event != "run.presence" || envelope.body == null) return false;
+		if (envelope == null || envelope.v != 1 || string.IsNullOrEmpty(envelope.@event)) return false;
+		return HandleSocketEventEnvelope(envelope);
+	}
+
+	private bool HandleSocketEventEnvelope(SocketEnvelope envelope)
+	{
+		if (envelope.@event == "state.changed")
+		{
+			QueueSocketStateRefresh();
+			return true;
+		}
+		if (envelope.@event != "run.presence" || envelope.body == null) return false;
 		RunActive = envelope.body.active && !envelope.body.owner;
 		NotifyAccountChanged();
 		return true;
+	}
+
+	private void QueueSocketStateRefresh()
+	{
+		if (socketStateRefreshQueued || socketDestroyed || !HasSession) return;
+		socketStateRefreshQueued = true;
+		Enqueue(RefreshSocketStateChangedJob());
+	}
+
+	private IEnumerator RefreshSocketStateChangedJob()
+	{
+		yield return RefreshAccountStateJob(null);
+		socketStateRefreshQueued = false;
 	}
 
 	public static bool IsSocketResponseFor(string message, string id)
@@ -129,11 +154,38 @@ public sealed partial class RankedApi
 
 	private void Update()
 	{
+#if UNITY_WEBGL && !UNITY_EDITOR
+		PumpSocketEvents();
+#endif
 		if (socketDestroyed || socketState != 0 || socketResyncQueued || !HasSession
 			|| Time.realtimeSinceStartup < socketRetryAt) return;
 		socketResyncQueued = true;
 		Enqueue(RecoverSocket(), null);
 	}
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+	private void PumpSocketEvents()
+	{
+		if (socketState != 2 || !socketBinary || draining) return;
+		for (int index = 0; index < 8; index++)
+		{
+			int length = FgSocketReceiveBinary(socketReceiveBuffer, socketReceiveBuffer.Length);
+			if (length == 0) return;
+			if (length < 0)
+			{
+				OnFgSocketClosed("Ranked event too large");
+				return;
+			}
+			if (!TryDecodeSocketBinaryFrame(socketReceiveBuffer, length, out uint sequence, out byte kind, out string payload)
+				|| sequence != 0 || kind != 3)
+			{
+				OnFgSocketClosed("Invalid ranked event");
+				return;
+			}
+			HandleSocketBinaryEvent(payload);
+		}
+	}
+#endif
 
 	private IEnumerator RecoverSocket()
 	{
@@ -434,9 +486,7 @@ public sealed partial class RankedApi
 	{
 		SocketEnvelope envelope = null;
 		try { envelope = JsonUtility.FromJson<SocketEnvelope>(payload); } catch (Exception) { }
-		if (envelope == null || envelope.@event != "run.presence" || envelope.body == null) return;
-		RunActive = envelope.body.active && !envelope.body.owner;
-		NotifyAccountChanged();
+		if (envelope != null && !string.IsNullOrEmpty(envelope.@event)) HandleSocketEventEnvelope(envelope);
 	}
 
 	private static void WriteSocketUInt32(byte[] target, int offset, uint value)
