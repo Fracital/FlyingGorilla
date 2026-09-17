@@ -5,6 +5,17 @@ using System.Text;
 // encodes segments the same way server/internal/gorillaeye/inputs.go decodes them.
 public static class GorillaEye
 {
+	public struct SegmentState
+	{
+		public int Tick;
+		public float PosX;
+		public float PosZ;
+		public float Speed;
+		public float Score;
+		public int Bananas;
+		public int Diamonds;
+	}
+
 	public const int DefaultTickRate = 60;
 	public const int DefaultSegmentTicks = 300;
 
@@ -16,8 +27,10 @@ public static class GorillaEye
 
 	// Ticks recorded since the last segment was cut.
 	private static readonly List<sbyte> Buffer = new List<sbyte>(DefaultSegmentTicks);
+	private static readonly List<SegmentState> StateBuffer = new List<SegmentState>(DefaultSegmentTicks);
 	private static int _tick;
 	private static int _nextSegment;
+	private static SegmentState _lastSubmittedState;
 	private static FgRandom _rewardRandom;
 
 	public static int BananasCollected { get; private set; }
@@ -49,8 +62,10 @@ public static class GorillaEye
 		TickRate = tickRate > 0 ? tickRate : DefaultTickRate;
 		SegmentTicks = segmentTicks > 0 ? segmentTicks : DefaultSegmentTicks;
 		Buffer.Clear();
+		StateBuffer.Clear();
 		_tick = 0;
 		_nextSegment = 0;
+		_lastSubmittedState = default;
 		_rewardRandom = null;
 		BananasCollected = 0;
 		DiamondsCollected = 0;
@@ -62,6 +77,7 @@ public static class GorillaEye
 		Active = false;
 		RunId = null;
 		Buffer.Clear();
+		StateBuffer.Clear();
 		_tick = 0;
 		_nextSegment = 0;
 		_rewardRandom = null;
@@ -78,7 +94,7 @@ public static class GorillaEye
 	}
 
 	// Record buffers one tick of input. Returns true when a full segment is ready.
-	public static bool Record(float inputX)
+	public static bool Record(float inputX, float posX, float posZ, float speed, float score)
 	{
 		if (!Active)
 		{
@@ -86,15 +102,26 @@ public static class GorillaEye
 		}
 		Buffer.Add(Quantize(inputX));
 		_tick++;
+		StateBuffer.Add(new SegmentState
+		{
+			Tick = _tick,
+			PosX = posX,
+			PosZ = posZ,
+			Speed = speed,
+			Score = score,
+			Bananas = BananasCollected,
+			Diamonds = DiamondsCollected,
+		});
 		return Buffer.Count >= SegmentTicks;
 	}
 
 	// TakeSegment hands off the buffered ticks and clears them. The caller owns
 	// submission and retry; the tick counter keeps advancing across segments.
-	public static bool TakeSegment(out int index, out string encoded)
+	public static bool TakeSegment(out int index, out string encoded, out SegmentState state)
 	{
 		index = _nextSegment;
 		encoded = null;
+		state = _lastSubmittedState;
 		if (!Active || Buffer.Count == 0)
 		{
 			return false;
@@ -103,7 +130,10 @@ public static class GorillaEye
 		// any non-final segment that is not exactly that long, so keep the remainder.
 		int take = Buffer.Count < SegmentTicks ? Buffer.Count : SegmentTicks;
 		encoded = Encode(Buffer, take);
+		state = StateBuffer[take - 1];
+		_lastSubmittedState = state;
 		Buffer.RemoveRange(0, take);
+		StateBuffer.RemoveRange(0, take);
 		_nextSegment++;
 		return true;
 	}
@@ -293,16 +323,16 @@ public static class GorillaEye
 
 	// StateJson is the client's post-segment simulation state, compared field by
 	// field against the server's own replay.
-	public static string StateJson(float posX, float posZ, float speed, float score, int bananas, int diamonds, bool alive, bool cleared)
+	public static string StateJson(SegmentState state, bool alive, bool cleared)
 	{
 		var json = new StringBuilder(160);
-		json.Append("{\"tick\":").Append(_tick);
-		json.Append(",\"pos_x\":").Append(Round(posX));
-		json.Append(",\"pos_z\":").Append(Round(posZ));
-		json.Append(",\"speed\":").Append(Round(speed));
-		json.Append(",\"score\":").Append(Round(score));
-		json.Append(",\"bananas\":").Append(bananas);
-		json.Append(",\"diamonds\":").Append(diamonds);
+		json.Append("{\"tick\":").Append(state.Tick);
+		json.Append(",\"pos_x\":").Append(Round(state.PosX));
+		json.Append(",\"pos_z\":").Append(Round(state.PosZ));
+		json.Append(",\"speed\":").Append(Round(state.Speed));
+		json.Append(",\"score\":").Append(Round(state.Score));
+		json.Append(",\"bananas\":").Append(state.Bananas);
+		json.Append(",\"diamonds\":").Append(state.Diamonds);
 		json.Append(",\"alive\":").Append(alive ? "true" : "false");
 		json.Append(",\"cleared\":").Append(cleared ? "true" : "false").Append('}');
 		return json.ToString();

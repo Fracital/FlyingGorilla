@@ -53,17 +53,25 @@ public class GorillaEyeRecorder : MonoBehaviour
 			return;
 		}
 		string runId = GorillaEye.RunId;
-		if (!GorillaEye.TakeSegment(out int index, out string encoded))
+		while (final && GorillaEye.BufferedTicks > GorillaEye.SegmentTicks)
+		{
+			if (!GorillaEye.TakeSegment(out int precedingIndex, out string precedingInputs, out GorillaEye.SegmentState precedingState))
+			{
+				break;
+			}
+			Submitter?.Invoke(runId, precedingIndex, precedingInputs, BuildStateJson(precedingState, false), false);
+		}
+		if (!GorillaEye.TakeSegment(out int index, out string encoded, out GorillaEye.SegmentState state))
 		{
 			if (final)
 			{
-				Submitter?.Invoke(runId, GorillaEye.NextSegment, string.Empty, BuildStateJson(true), true);
+				Submitter?.Invoke(runId, GorillaEye.NextSegment, string.Empty, BuildStateJson(state, true), true);
 				// The run is settled once a final segment is sent; anything further is a 409.
 				GorillaEye.Abandon();
 			}
 			return;
 		}
-		Submitter?.Invoke(runId, index, encoded, BuildStateJson(final), final);
+		Submitter?.Invoke(runId, index, encoded, BuildStateJson(state, final), final);
 		if (final) GorillaEye.Abandon();
 	}
 
@@ -76,13 +84,12 @@ public class GorillaEyeRecorder : MonoBehaviour
 		}
 	}
 
-	private static string BuildStateJson(bool final)
+	private static string BuildStateJson(GorillaEye.SegmentState state, bool final)
 	{
-		PlayerController player = PlayerController.OfThisScene;
-		float posX = player != null ? player.SimX : 0f;
-		float posZ = player != null ? player.SimZ : 0f;
+		state.Bananas = GorillaEye.BananasCollected;
+		state.Diamonds = GorillaEye.DiamondsCollected;
 		bool alive = GamePlayManager.CurrentState != GameState.GameOver;
 		bool cleared = final && GamePlayManager.CurrentState == GameState.LevelClear;
-		return GorillaEye.StateJson(posX, posZ, PlayerController.Speed, Score.GetScore(), GorillaEye.BananasCollected, GorillaEye.DiamondsCollected, alive, cleared);
+		return GorillaEye.StateJson(state, alive, cleared);
 	}
 }
