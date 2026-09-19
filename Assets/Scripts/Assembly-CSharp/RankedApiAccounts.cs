@@ -27,6 +27,8 @@ public sealed partial class RankedApi
 	[Serializable] private sealed class RunStartRequest { public string mode; public int level; }
 	[Serializable] private sealed class SkinSelectRequest { public string kind; public int item_id; }
 	[Serializable] private sealed class SkinClaimRequest { public string kind; public int item_id; public string source; public int value; }
+	[Serializable] private sealed class PasskeyChallenge { public string ceremony_id; }
+	[Serializable] private sealed class PasskeyNameRequest { public string name; }
 
 	[Serializable] public sealed class TokenPair
 	{
@@ -65,6 +67,20 @@ public sealed partial class RankedApi
 	[Serializable] private sealed class SessionsResponse
 	{
 		public AccountSession[] sessions;
+		public ApiError error;
+	}
+
+	[Serializable] public sealed class AccountPasskey
+	{
+		public string id;
+		public string name;
+		public string created_at;
+		public string last_used_at;
+	}
+
+	[Serializable] private sealed class PasskeysResponse
+	{
+		public AccountPasskey[] passkeys;
 		public ApiError error;
 	}
 
@@ -665,8 +681,32 @@ public sealed partial class RankedApi
 		if (error == null)
 		{
 			AccountResponse reply = ParseAccount(payload);
-			if (reply?.tokens == null || reply.account == null) error = "Invalid sign-in response";
-			else
+			if (reply?.tokens == null || reply.account == null)
+			{
+				PasskeyChallenge challenge = JsonUtility.FromJson<PasskeyChallenge>(payload);
+				if (string.IsNullOrEmpty(challenge?.ceremony_id)) error = "Invalid sign-in response";
+				else if (!FgAccountForm.Supported) error = "Passkey sign-in requires a supported browser";
+				else
+				{
+					bool complete = false;
+					string credentialRequest = null;
+					FgAccountForm.PerformPasskey(payload, false, (requestJson, failure) =>
+					{
+						credentialRequest = requestJson;
+						error = failure;
+						complete = true;
+					});
+					yield return new WaitUntil(() => complete);
+					if (error == null)
+					{
+						payload = null;
+						yield return RequestWithToken("POST", "/auth/passkey", credentialRequest, null, text => payload = text);
+						reply = error == null ? ParseAccount(payload) : null;
+						if (error == null && (reply?.tokens == null || reply.account == null)) error = "Invalid passkey response";
+					}
+				}
+			}
+			if (error == null)
 			{
 				// Signing in adopts a different account, so local progress must not leak across.
 				saved.server_cleared_level = -1;
@@ -683,6 +723,90 @@ public sealed partial class RankedApi
 			}
 		}
 		if (error == null) yield return RefreshProgress();
+		callback?.Invoke(error);
+	}
+
+	public void AddPasskey(Action<string> callback)
+	{
+		Enqueue(AddPasskeyJob(callback), callback);
+	}
+
+	private IEnumerator AddPasskeyJob(Action<string> callback)
+	{
+		if (!FgAccountForm.Supported)
+		{
+			callback?.Invoke("Passkeys require a supported browser");
+			yield break;
+		}
+		string challengeJson = null;
+		yield return AccountRequest("POST", "/account/passkeys/begin", null, true, text => challengeJson = text);
+		if (error == null)
+		{
+			PasskeyChallenge challenge = JsonUtility.FromJson<PasskeyChallenge>(challengeJson);
+			if (string.IsNullOrEmpty(challenge?.ceremony_id)) error = "Invalid passkey enrollment response";
+			else
+			{
+				bool complete = false;
+				string credentialRequest = null;
+				FgAccountForm.PerformPasskey(challengeJson, true, (requestJson, failure) =>
+				{
+					credentialRequest = requestJson;
+					error = failure;
+					complete = true;
+				});
+				yield return new WaitUntil(() => complete);
+				if (error == null && !string.IsNullOrEmpty(credentialRequest))
+				{
+					yield return AccountRequest("POST", "/account/passkeys/finish", credentialRequest, true, null);
+				}
+			}
+		}
+		callback?.Invoke(error);
+	}
+
+	public void ListAccountPasskeys(Action<AccountPasskey[], string> callback)
+	{
+		Enqueue(ListAccountPasskeysJob(callback), failure => callback(null, failure));
+	}
+
+	private IEnumerator ListAccountPasskeysJob(Action<AccountPasskey[], string> callback)
+	{
+		string payload = null;
+		yield return AccountRequest("GET", "/account/passkeys", null, true, text => payload = text);
+		PasskeysResponse reply = null;
+		if (error == null)
+		{
+			try { reply = JsonUtility.FromJson<PasskeysResponse>(payload); }
+			catch (Exception) { reply = null; }
+			if (reply?.passkeys == null) error = "Invalid passkeys response";
+		}
+		callback(error == null ? reply.passkeys : null, error);
+	}
+
+	public void RenamePasskey(string credentialId, string name, Action<string> callback)
+	{
+		name = (name ?? string.Empty).Trim();
+		if (name.Length < 1 || name.Length > 32)
+		{
+			callback?.Invoke("Passkey name must be 1 to 32 characters");
+			return;
+		}
+		Enqueue(AccountRequestJob("PATCH", "/account/passkeys/" + Uri.EscapeDataString(credentialId), new PasskeyNameRequest { name = name }, callback), callback);
+	}
+
+	public void DeletePasskey(string credentialId, Action<string> callback)
+	{
+		Enqueue(AccountRequestJob("DELETE", "/account/passkeys/" + Uri.EscapeDataString(credentialId), null, callback), callback);
+	}
+
+	private IEnumerator AccountRequestJob(string method, string path, object body, Action<string> callback)
+	{
+		if (string.IsNullOrEmpty(path))
+		{
+			callback?.Invoke("Invalid passkey");
+			yield break;
+		}
+		yield return AccountRequest(method, path, body, true, null);
 		callback?.Invoke(error);
 	}
 

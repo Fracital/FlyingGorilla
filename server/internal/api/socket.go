@@ -272,7 +272,9 @@ func endsRun(command socketCommand) bool {
 
 func changesAccountState(command socketCommand) bool {
 	switch command.Op {
-	case "account.update", "account.username", "account.claim",
+	case "account.update", "account.delete", "account.username", "account.claim", "account.password",
+		"account.passkey.finish", "account.passkey.rename", "account.passkey.delete",
+		"account.session.revoke", "account.link_device", "auth.logout", "auth.logout_all",
 		"wallet.consume", "inventory.consume", "inventory.open",
 		"skins.select", "skins.claim", "skins.upgrade",
 		"gatcha.draw", "slot.spin", "stats.endless", "stats.slot",
@@ -502,39 +504,43 @@ type socketRoute struct {
 }
 
 var socketRoutes = map[string]socketRoute{
-	"config.get":          {http.MethodGet, "/v1/config", false},
-	"title.get":           {http.MethodGet, "/v1/title-data", false},
-	"auth.anonymous":      {http.MethodPost, "/v2/accounts/anonymous", false},
-	"auth.login":          {http.MethodPost, "/v2/auth/login", false},
-	"auth.refresh":        {http.MethodPost, "/v2/auth/refresh", false},
-	"auth.logout":         {http.MethodPost, "/v2/auth/logout", true},
-	"auth.logout_all":     {http.MethodPost, "/v2/auth/logout-all", true},
-	"account.get":         {http.MethodGet, "/v2/account", true},
-	"account.update":      {http.MethodPatch, "/v2/account", true},
-	"account.delete":      {http.MethodDelete, "/v2/account", true},
-	"account.username":    {http.MethodPatch, "/v2/account/username", true},
-	"account.claim":       {http.MethodPost, "/v2/account/claim", true},
-	"account.password":    {http.MethodPost, "/v2/account/password", true},
-	"account.link_device": {http.MethodPost, "/v2/account/link-device", true},
-	"account.sessions":    {http.MethodGet, "/v2/account/sessions", true},
-	"state.get":           {http.MethodGet, "/v2/me", true},
-	"wallet.get":          {http.MethodGet, "/v2/wallet", true},
-	"wallet.consume":      {http.MethodPost, "/v2/wallet/consume", true},
-	"inventory.get":       {http.MethodGet, "/v2/inventory", true},
-	"inventory.consume":   {http.MethodPost, "/v2/inventory/consume", true},
-	"inventory.open":      {http.MethodPost, "/v2/inventory/open", true},
-	"skins.get":           {http.MethodGet, "/v2/skins", true},
-	"skins.select":        {http.MethodPost, "/v2/skins/select", true},
-	"skins.claim":         {http.MethodPost, "/v2/skins/claim", true},
-	"skins.upgrade":       {http.MethodPost, "/v2/skins/upgrade", true},
-	"gatcha.draw":         {http.MethodPost, "/v2/gatcha/draw", true},
-	"slot.spin":           {http.MethodPost, "/v2/slot/spin", true},
-	"stats.endless":       {http.MethodPost, "/v2/socket/stats/endless", true},
-	"stats.slot":          {http.MethodPost, "/v2/socket/stats/slot", true},
-	"run.bananas":         {http.MethodPost, "/v2/runs/bananas", true},
-	"leaderboard.get":     {http.MethodGet, "/v2/leaderboard", false},
-	"leaderboard.self":    {http.MethodGet, "/v2/leaderboard/me", true},
-	"run.start":           {http.MethodPost, "/v2/runs/start", true},
+	"config.get":             {http.MethodGet, "/v1/config", false},
+	"title.get":              {http.MethodGet, "/v1/title-data", false},
+	"auth.anonymous":         {http.MethodPost, "/v2/accounts/anonymous", false},
+	"auth.login":             {http.MethodPost, "/v2/auth/login", false},
+	"auth.passkey":           {http.MethodPost, "/v2/auth/passkey", false},
+	"auth.refresh":           {http.MethodPost, "/v2/auth/refresh", false},
+	"auth.logout":            {http.MethodPost, "/v2/auth/logout", true},
+	"auth.logout_all":        {http.MethodPost, "/v2/auth/logout-all", true},
+	"account.get":            {http.MethodGet, "/v2/account", true},
+	"account.update":         {http.MethodPatch, "/v2/account", true},
+	"account.delete":         {http.MethodDelete, "/v2/account", true},
+	"account.username":       {http.MethodPatch, "/v2/account/username", true},
+	"account.claim":          {http.MethodPost, "/v2/account/claim", true},
+	"account.password":       {http.MethodPost, "/v2/account/password", true},
+	"account.passkey.begin":  {http.MethodPost, "/v2/account/passkeys/begin", true},
+	"account.passkey.finish": {http.MethodPost, "/v2/account/passkeys/finish", true},
+	"account.passkeys":       {http.MethodGet, "/v2/account/passkeys", true},
+	"account.link_device":    {http.MethodPost, "/v2/account/link-device", true},
+	"account.sessions":       {http.MethodGet, "/v2/account/sessions", true},
+	"state.get":              {http.MethodGet, "/v2/me", true},
+	"wallet.get":             {http.MethodGet, "/v2/wallet", true},
+	"wallet.consume":         {http.MethodPost, "/v2/wallet/consume", true},
+	"inventory.get":          {http.MethodGet, "/v2/inventory", true},
+	"inventory.consume":      {http.MethodPost, "/v2/inventory/consume", true},
+	"inventory.open":         {http.MethodPost, "/v2/inventory/open", true},
+	"skins.get":              {http.MethodGet, "/v2/skins", true},
+	"skins.select":           {http.MethodPost, "/v2/skins/select", true},
+	"skins.claim":            {http.MethodPost, "/v2/skins/claim", true},
+	"skins.upgrade":          {http.MethodPost, "/v2/skins/upgrade", true},
+	"gatcha.draw":            {http.MethodPost, "/v2/gatcha/draw", true},
+	"slot.spin":              {http.MethodPost, "/v2/slot/spin", true},
+	"stats.endless":          {http.MethodPost, "/v2/socket/stats/endless", true},
+	"stats.slot":             {http.MethodPost, "/v2/socket/stats/slot", true},
+	"run.bananas":            {http.MethodPost, "/v2/runs/bananas", true},
+	"leaderboard.get":        {http.MethodGet, "/v2/leaderboard", false},
+	"leaderboard.self":       {http.MethodGet, "/v2/leaderboard/me", true},
+	"run.start":              {http.MethodPost, "/v2/runs/start", true},
 }
 
 func (gateway *socketGateway) dispatchProduct(ctx context.Context, peer *socketPeer, command socketCommand) socketReply {
@@ -542,6 +548,12 @@ func (gateway *socketGateway) dispatchProduct(ctx context.Context, peer *socketP
 	if !found {
 		if command.Op == "account.session.revoke" {
 			return gateway.dispatchDynamic(ctx, peer, command, http.MethodDelete, "/v2/account/sessions/", "session_id")
+		}
+		if command.Op == "account.passkey.rename" {
+			return gateway.dispatchDynamic(ctx, peer, command, http.MethodPatch, "/v2/account/passkeys/", "credential_id")
+		}
+		if command.Op == "account.passkey.delete" {
+			return gateway.dispatchDynamic(ctx, peer, command, http.MethodDelete, "/v2/account/passkeys/", "credential_id")
 		}
 		if command.Op == "run.segment" {
 			return gateway.dispatchDynamic(ctx, peer, command, http.MethodPost, "/v2/runs/", "run_id")

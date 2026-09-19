@@ -13,8 +13,8 @@ func TestEmbeddedSchemaIsCanonical(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadSchema: %v", err)
 	}
-	if len(scripts) != 4 {
-		t.Fatalf("expected 4 schema modules, got %d", len(scripts))
+	if len(scripts) != 5 {
+		t.Fatalf("expected 5 schema modules, got %d", len(scripts))
 	}
 	if len(checksum) != 32 {
 		t.Fatalf("schema checksum is %d bytes", len(checksum))

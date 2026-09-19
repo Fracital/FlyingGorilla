@@ -31,6 +31,12 @@ FG_REFRESH_TOKEN_TTL=2160h
 # FG_ARGON2_MEMORY_KIB=65536
 # FG_ARGON2_THREADS=4
 
+# Optional passkey 2FA. When enabled, all three RP settings are required.
+FG_PASSKEYS_ENABLED=false
+# FG_PASSKEY_RP_ID=pages.eli.gift
+# FG_PASSKEY_RP_ORIGINS=https://pages.eli.gift
+# FG_PASSKEY_RP_DISPLAY_NAME=Flying Gorilla
+
 # Required. GorillaEye validates every run; startup fails without these.
 # Ship server/config/sim-v1.json, generated from the real chunk prefabs.
 FG_SIM_CONFIG=/etc/fg-api/sim-v1.json

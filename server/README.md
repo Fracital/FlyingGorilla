@@ -58,6 +58,13 @@ table. Without `FG_LOOT_CONFIG`, chests remain owned but cannot be opened.
 | POST `/v1/players/recover` | `display_name`, `registration_key` | `token`, `player` |
 | GET `/v1/me` | — | `player` |
 | PATCH `/v1/me` | `display_name` | `player` |
+| POST `/v2/auth/login` | `username`, `password` | `200` account/tokens, or `202` passkey ceremony/options |
+| POST `/v2/auth/passkey` | `ceremony_id`, `credential` | account/tokens after assertion validation |
+| POST `/v2/account/passkeys/begin` | bearer auth | enrollment ceremony/options |
+| POST `/v2/account/passkeys/finish` | bearer auth, `ceremony_id`, `name` (1-32 chars), `credential` | `enrolled` |
+| GET `/v2/account/passkeys` | bearer auth | named passkeys for the configured RP; available through `/socket` only |
+| PATCH `/v2/account/passkeys/{id}` | bearer auth, `name` (1-32 characters) | renamed passkey; available through `/socket` only |
+| DELETE `/v2/account/passkeys/{id}` | bearer auth | removes a passkey unless it is the last; available through `/socket` only |
 | POST `/v2/runs/start` | `mode: "level"`, `level` | seeded run challenge |
 | POST `/v2/runs/{id}/segments` | `index`, `inputs`, `client_state`, `final` | validation verdict, optional reward |
 | GET `/v2/leaderboard` | `limit`, `offset`, optional `mode=level` | entries |
@@ -80,6 +87,7 @@ Leaderboard entries: `player_id`, `display_name`, `score`, zero-based `position`
 Errors are `{"error":{"code":"...","message":"..."}}` with codes including
 `invalid_request`, `invalid_json`, `invalid_board`, `invalid_pagination`,
 `invalid_display_name`, `invalid_registration_key`, `idempotency_conflict`,
+`invalid_passkey_name`, `passkey_not_found`,
 `unauthorized`, `not_found`, `item_not_owned`, `key_not_owned`,
 `unknown_container_table`, `container_rules_unavailable`,
 `item_rules_unavailable`, `inventory_limit`, `catalog_unavailable`,
@@ -126,6 +134,16 @@ tokens.
 | `FG_RATE_CAPACITY` | `4096` |
 | `FG_TRUSTED_PROXY` | unset (example sets `127.0.0.1/32`) |
 | `FG_LOOT_CONFIG` | unset (chest opening disabled) |
+| `FG_PASSKEYS_ENABLED` | `false` |
+| `FG_PASSKEY_RP_ID` | required when passkeys are enabled |
+| `FG_PASSKEY_RP_ORIGINS` | required comma-separated origins when passkeys are enabled |
+| `FG_PASSKEY_RP_DISPLAY_NAME` | required when passkeys are enabled |
+
+Passkey socket operations mirror the internal product routes as `auth.passkey`,
+`account.passkey.begin`, `account.passkey.finish`, `account.passkeys`,
+`account.passkey.rename`, and `account.passkey.delete`. Ceremony identifiers are
+single-use, expire after five minutes, and are scoped with credentials to the
+configured RP ID.
 
 Databases written by the earlier timed build are reindexed on open, so existing
 accounts keep their cleared level and reappear in the level board on first start.

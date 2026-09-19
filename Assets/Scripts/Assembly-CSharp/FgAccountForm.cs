@@ -27,12 +27,20 @@ public class FgAccountForm : MonoBehaviour
 		public string new_password;
 		public string session_id;
 		public bool session_current;
+		public string credential_id;
+		public string passkey_name;
 	}
 
 	[Serializable]
 	private sealed class SessionList
 	{
 		public RankedApi.AccountSession[] sessions;
+	}
+
+	[Serializable]
+	private sealed class PasskeyList
+	{
+		public RankedApi.AccountPasskey[] passkeys;
 	}
 
 #if UNITY_WEBGL && !UNITY_EDITOR
@@ -46,15 +54,25 @@ public class FgAccountForm : MonoBehaviour
 	private static extern void FgAccountFormFail(string message);
 
 	[DllImport("__Internal")]
-	private static extern void FgAccountFormUpdate(string accountJson, string sessionsJson, string message);
+	private static extern void FgAccountFormUpdate(string accountJson, string sessionsJson, string passkeysJson, string message);
 
 	[DllImport("__Internal")]
 	private static extern void FgAccountFormClose();
+
+	[DllImport("__Internal")]
+	private static extern void FgPasskeyGet(string objectName, string challengeJson);
+
+	[DllImport("__Internal")]
+	private static extern void FgPasskeyCreate(string objectName, string challengeJson);
 #endif
 
 	private static FgAccountForm _instance;
 	private static Action<Mode, string, string> _onSubmit;
 	private static Action _onCancel;
+	private static Action<string, string> _onPasskey;
+	private static bool _managedRefreshInFlight;
+	private static bool _managedRefreshQueued;
+	private static int _openGeneration;
 
 	// False on non-WebGL players, where callers must fall back to in-canvas fields.
 	public static bool Supported
@@ -97,6 +115,9 @@ public class FgAccountForm : MonoBehaviour
 		_onSubmit = onSubmit;
 		_onCancel = onCancel;
 		IsOpen = true;
+		_openGeneration++;
+		RankedApi.AccountChanged -= HandleAccountChanged;
+		RankedApi.AccountChanged += HandleAccountChanged;
 #if UNITY_WEBGL && !UNITY_EDITOR
 		WebGLInput.captureAllKeyboardInput = false;
 		FgAccountFormOpen(HostObjectName, (int)mode, presetUsername ?? string.Empty,
@@ -117,7 +138,7 @@ public class FgAccountForm : MonoBehaviour
 #endif
 	}
 
-	public static void Refresh(string message = null, RankedApi.AccountSession[] sessions = null)
+	public static void Refresh(string message = null, RankedApi.AccountSession[] sessions = null, RankedApi.AccountPasskey[] passkeys = null)
 	{
 		if (!IsOpen)
 		{
@@ -125,7 +146,8 @@ public class FgAccountForm : MonoBehaviour
 		}
 #if UNITY_WEBGL && !UNITY_EDITOR
 		string sessionJson = sessions == null ? string.Empty : JsonUtility.ToJson(new SessionList { sessions = sessions });
-		FgAccountFormUpdate(JsonUtility.ToJson(RankedApi.Instance.GetAccountHubSnapshot()), sessionJson, message ?? string.Empty);
+		string passkeyJson = passkeys == null ? string.Empty : JsonUtility.ToJson(new PasskeyList { passkeys = passkeys });
+		FgAccountFormUpdate(JsonUtility.ToJson(RankedApi.Instance.GetAccountHubSnapshot()), sessionJson, passkeyJson, message ?? string.Empty);
 #endif
 	}
 
@@ -136,12 +158,90 @@ public class FgAccountForm : MonoBehaviour
 			return;
 		}
 		IsOpen = false;
+		_openGeneration++;
+		_managedRefreshInFlight = false;
+		_managedRefreshQueued = false;
+		RankedApi.AccountChanged -= HandleAccountChanged;
 		_onSubmit = null;
 		_onCancel = null;
 #if UNITY_WEBGL && !UNITY_EDITOR
 		FgAccountFormClose();
 		WebGLInput.captureAllKeyboardInput = true;
 #endif
+	}
+
+	private static void HandleAccountChanged()
+	{
+		if (!IsOpen || !RankedApi.Instance.GetAccountHubSnapshot().is_secured)
+		{
+			return;
+		}
+		if (_managedRefreshInFlight)
+		{
+			_managedRefreshQueued = true;
+			return;
+		}
+		RefreshManagedData(_openGeneration);
+	}
+
+	private static void RefreshManagedData(int generation)
+	{
+		_managedRefreshInFlight = true;
+		RankedApi.Instance.ListAccountSessions((sessions, sessionFailure) =>
+		{
+			if (!IsOpen || generation != _openGeneration)
+			{
+				_managedRefreshInFlight = false;
+				return;
+			}
+			RankedApi.Instance.ListAccountPasskeys((passkeys, passkeyFailure) =>
+			{
+				if (IsOpen && generation == _openGeneration && sessionFailure == null && passkeyFailure == null)
+				{
+					Refresh(null, sessions, passkeys);
+				}
+				_managedRefreshInFlight = false;
+				if (_managedRefreshQueued && IsOpen && generation == _openGeneration)
+				{
+					_managedRefreshQueued = false;
+					RefreshManagedData(generation);
+				}
+			});
+		});
+	}
+
+	public static void PerformPasskey(string challengeJson, bool create, Action<string, string> callback)
+	{
+		Host();
+		_onPasskey = callback;
+#if UNITY_WEBGL && !UNITY_EDITOR
+		if (create) FgPasskeyCreate(HostObjectName, challengeJson);
+		else FgPasskeyGet(HostObjectName, challengeJson);
+#else
+		_onPasskey = null;
+		callback?.Invoke(null, "Passkeys require a supported browser");
+#endif
+	}
+
+	public void OnPasskeyCompleted(string requestJson)
+	{
+		Action<string, string> callback = _onPasskey;
+		_onPasskey = null;
+		callback?.Invoke(requestJson, null);
+	}
+
+	public void OnPasskeyFailed(string message)
+	{
+		Action<string, string> callback = _onPasskey;
+		_onPasskey = null;
+		callback?.Invoke(null, string.IsNullOrEmpty(message) ? "Passkey verification failed" : message);
+	}
+
+	public void OnPasskeyCancelled(string _)
+	{
+		Action<string, string> callback = _onPasskey;
+		_onPasskey = null;
+		callback?.Invoke(null, null);
 	}
 
 	// Invoked from FgAccountForm.jslib via SendMessage.
@@ -169,18 +269,23 @@ public class FgAccountForm : MonoBehaviour
 		}
 
 		RankedApi api = RankedApi.Instance;
-		Action<string, string> done = (failure, message) =>
+		Action<string> done = failure =>
 		{
 			if (failure != null) Fail(failure);
-			else Refresh(message);
+			else Refresh();
 		};
+		Action refreshPasskeys = () => api.ListAccountPasskeys((passkeys, failure) =>
+		{
+			if (failure != null) Fail(failure);
+			else Refresh(null, null, passkeys);
+		});
 		switch (submission.intent)
 		{
 			case 2:
-				api.RenameAccount(submission.display_name, failure => done(failure, "Display name updated"));
+				api.RenameAccount(submission.display_name, done);
 				break;
 			case 3:
-				api.ChangePassword(submission.current_password, submission.new_password, failure => done(failure, "Password changed"));
+				api.ChangePassword(submission.current_password, submission.new_password, done);
 				break;
 			case 4:
 				api.ListAccountSessions((sessions, failure) =>
@@ -190,28 +295,52 @@ public class FgAccountForm : MonoBehaviour
 				});
 				break;
 			case 5:
-				api.SignOut(failure => done(failure, "Signed out"));
+				api.SignOut(done);
 				break;
 			case 6:
-				api.SignOutAll(failure => done(failure, "Signed out on all devices"));
+				api.SignOutAll(done);
 				break;
 			case 7:
-				api.DeleteAccount(failure => done(failure, "Account deleted"));
+				api.DeleteAccount(done);
 				break;
 			case 8:
 				api.SignOutSession(submission.session_id, submission.session_current, failure =>
 				{
 					if (failure != null) { Fail(failure); return; }
-					if (submission.session_current) { Refresh("Signed out"); return; }
+					if (submission.session_current) { Refresh(); return; }
 					api.ListAccountSessions((sessions, listFailure) =>
 					{
 						if (listFailure != null) Fail(listFailure);
-						else Refresh("Device signed out", sessions);
+						else Refresh(null, sessions);
 					});
 				});
 				break;
 			case 9:
-				api.RenameUsername(submission.new_username, failure => done(failure, "Username updated"));
+				api.RenameUsername(submission.new_username, done);
+				break;
+			case 10:
+				api.AddPasskey(failure =>
+				{
+					if (failure != null) Fail(failure);
+					else refreshPasskeys();
+				});
+				break;
+			case 11:
+				refreshPasskeys();
+				break;
+			case 12:
+				api.RenamePasskey(submission.credential_id, submission.passkey_name, failure =>
+				{
+					if (failure != null) Fail(failure);
+					else refreshPasskeys();
+				});
+				break;
+			case 13:
+				api.DeletePasskey(submission.credential_id, failure =>
+				{
+					if (failure != null) Fail(failure);
+					else refreshPasskeys();
+				});
 				break;
 			default:
 				Fail("Unknown account action");
@@ -223,6 +352,10 @@ public class FgAccountForm : MonoBehaviour
 	{
 		Action callback = _onCancel;
 		IsOpen = false;
+		_openGeneration++;
+		_managedRefreshInFlight = false;
+		_managedRefreshQueued = false;
+		RankedApi.AccountChanged -= HandleAccountChanged;
 		_onSubmit = null;
 		_onCancel = null;
 #if UNITY_WEBGL && !UNITY_EDITOR

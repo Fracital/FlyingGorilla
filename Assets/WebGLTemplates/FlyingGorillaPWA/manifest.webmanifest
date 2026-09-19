@@ -9,7 +9,7 @@
     "lang": "en",
     "categories": ["games", "entertainment"],
     "background_color": "{{{ BACKGROUND_COLOR }}}",
-    "theme_color": "#1B7F3B",
+    "theme_color": "#B3262D",
     "description": "Flying Gorilla - swing, fling and glide as far as you can.",
     "icons": [
       { "src": "TemplateData/icons/icon-72.png",  "sizes": "72x72",   "type": "image/png", "purpose": "any" },

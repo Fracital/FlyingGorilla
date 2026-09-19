@@ -1,8 +1,10 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"fg-api/internal/economy"
 	"fg-api/internal/inventory"
 	"fg-api/internal/loot"
+	"fg-api/internal/passkeys"
 	"fg-api/internal/runs"
 	"fg-api/internal/skins"
 	"fg-api/internal/slot"
@@ -36,6 +39,7 @@ type AuthService struct {
 	Tokens      *auth.Tokens
 	Revocations Revocations
 	Argon2      auth.Argon2Params
+	Passkeys    *passkeys.Service
 }
 
 type tokenPair struct {
@@ -43,6 +47,11 @@ type tokenPair struct {
 	RefreshToken string `json:"refresh_token"`
 	ExpiresIn    int    `json:"expires_in"`
 	SessionID    string `json:"session_id"`
+}
+
+type passkeyAssertionRequest struct {
+	CeremonyID string          `json:"ceremony_id"`
+	Credential json.RawMessage `json:"credential"`
 }
 
 func accountView(account accounts.Account) map[string]any {
@@ -240,6 +249,29 @@ func (service *AuthService) principal(request *http.Request) (auth.Principal, er
 		return auth.Principal{}, fault(401, "unauthorized", "Access token is invalid, expired, or signed out")
 	}
 	return principal, nil
+}
+
+func (service *AuthService) passkeyUser(ctx context.Context, account accounts.Account) (passkeys.User, error) {
+	if service.Passkeys == nil {
+		return passkeys.User{}, passkeys.ErrDisabled
+	}
+	return service.Passkeys.Store.User(ctx, account.ID, account.Username, account.DisplayName, service.Passkeys.Config.RPID)
+}
+
+func passkeyFault(err error) error {
+	if errors.Is(err, passkeys.ErrDisabled) {
+		return fault(404, "passkeys_disabled", "Passkeys are not enabled")
+	}
+	if errors.Is(err, passkeys.ErrInvalidCeremony) {
+		return fault(400, "invalid_passkey_ceremony", "Passkey ceremony is invalid or expired")
+	}
+	if errors.Is(err, passkeys.ErrInvalidName) {
+		return fault(400, "invalid_passkey_name", "Passkey name must be 1 to 32 characters")
+	}
+	if errors.Is(err, passkeys.ErrNotFound) {
+		return fault(404, "passkey_not_found", "Passkey was not found")
+	}
+	return fault(400, "invalid_passkey", "Passkey response could not be validated")
 }
 
 // handles reports whether this service owns the path. The account system is
@@ -494,12 +526,148 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 				_ = service.Accounts.SetPassword(ctx, account.ID, upgraded)
 			}
 		}
+		if service.Passkeys != nil {
+			user, userErr := service.passkeyUser(ctx, account)
+			if userErr != nil {
+				writeError(writer, userErr)
+				return
+			}
+			if user.HasCredentials() {
+				ceremonyID, options, beginErr := service.Passkeys.BeginAssertion(ctx, user)
+				if beginErr != nil {
+					writeError(writer, beginErr)
+					return
+				}
+				writeJSON(writer, http.StatusAccepted, map[string]any{"ceremony_id": ceremonyID, "options": options})
+				return
+			}
+		}
 		tokens, err := service.issue(ctx, account, request, ip)
 		if err != nil {
 			writeError(writer, err)
 			return
 		}
 		writeJSON(writer, 200, map[string]any{"account": accountView(account), "tokens": tokens})
+
+	case "/v2/auth/passkey":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		if service.Passkeys == nil {
+			writeError(writer, passkeyFault(passkeys.ErrDisabled))
+			return
+		}
+		var body passkeyAssertionRequest
+		if err := decodeLimited(writer, request, 16<<10, &body, "ceremony_id", "credential"); err != nil {
+			writeError(writer, err)
+			return
+		}
+		user, err := service.Passkeys.FinishAssertion(ctx, body.CeremonyID, bytes.NewReader(body.Credential), func(ctx context.Context, accountID string) (passkeys.User, error) {
+			account, loadErr := service.Accounts.ByID(ctx, accountID)
+			if loadErr != nil || account.Disabled {
+				return passkeys.User{}, accounts.ErrNotFound
+			}
+			return service.passkeyUser(ctx, account)
+		})
+		if err != nil {
+			writeError(writer, passkeyFault(err))
+			return
+		}
+		account, err := service.Accounts.ByID(ctx, user.ID)
+		if err != nil {
+			writeError(writer, storeFault(err))
+			return
+		}
+		tokens, err := service.issue(ctx, account, request, ip)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		writeJSON(writer, 200, map[string]any{"account": accountView(account), "tokens": tokens})
+
+	case "/v2/account/passkeys/begin":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		account, err := service.Accounts.ByID(ctx, principal.AccountID)
+		if err != nil {
+			writeError(writer, storeFault(err))
+			return
+		}
+		user, err := service.passkeyUser(ctx, account)
+		if err != nil {
+			writeError(writer, passkeyFault(err))
+			return
+		}
+		ceremonyID, options, err := service.Passkeys.BeginEnrollment(ctx, user)
+		if err != nil {
+			writeError(writer, passkeyFault(err))
+			return
+		}
+		writeJSON(writer, 200, map[string]any{"ceremony_id": ceremonyID, "options": options})
+
+	case "/v2/account/passkeys/finish":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		account, err := service.Accounts.ByID(ctx, principal.AccountID)
+		if err != nil {
+			writeError(writer, storeFault(err))
+			return
+		}
+		var body struct {
+			CeremonyID string          `json:"ceremony_id"`
+			Name       string          `json:"name"`
+			Credential json.RawMessage `json:"credential"`
+		}
+		if err := decodeLimited(writer, request, 16<<10, &body, "ceremony_id", "name", "credential"); err != nil {
+			writeError(writer, err)
+			return
+		}
+		user, err := service.passkeyUser(ctx, account)
+		if err != nil {
+			writeError(writer, passkeyFault(err))
+			return
+		}
+		if err := service.Passkeys.FinishEnrollment(ctx, user, body.CeremonyID, body.Name, bytes.NewReader(body.Credential)); err != nil {
+			writeError(writer, passkeyFault(err))
+			return
+		}
+		writeJSON(writer, 200, map[string]any{"enrolled": true})
+
+	case "/v2/account/passkeys":
+		if request.Method != http.MethodGet {
+			methodError(writer, "GET")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		if service.Passkeys == nil {
+			writeError(writer, passkeyFault(passkeys.ErrDisabled))
+			return
+		}
+		credentials, err := service.Passkeys.Store.ListCredentials(ctx, principal.AccountID, service.Passkeys.Config.RPID)
+		if err != nil {
+			writeError(writer, passkeyFault(err))
+			return
+		}
+		writeJSON(writer, 200, map[string]any{"passkeys": credentials})
 
 	case "/v2/auth/refresh":
 		if request.Method != http.MethodPost {
@@ -1148,6 +1316,40 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 		writeJSON(writer, 200, reply)
 
 	default:
+		credentialID, passkeyPath := strings.CutPrefix(path, "/v2/account/passkeys/")
+		if passkeyPath && credentialID != "" && !strings.Contains(credentialID, "/") {
+			principal, err := service.principal(request)
+			if err != nil {
+				writeError(writer, err)
+				return
+			}
+			if service.Passkeys == nil {
+				writeError(writer, passkeyFault(passkeys.ErrDisabled))
+				return
+			}
+			switch request.Method {
+			case http.MethodPatch:
+				var body struct {
+					Name string `json:"name"`
+				}
+				if err := decode(writer, request, &body, "name"); err != nil {
+					writeError(writer, err)
+					return
+				}
+				err = service.Passkeys.Store.RenameCredential(ctx, principal.AccountID, service.Passkeys.Config.RPID, credentialID, body.Name)
+			case http.MethodDelete:
+				err = service.Passkeys.Store.DeleteCredential(ctx, principal.AccountID, service.Passkeys.Config.RPID, credentialID)
+			default:
+				methodError(writer, "PATCH, DELETE")
+				return
+			}
+			if err != nil {
+				writeError(writer, passkeyFault(err))
+				return
+			}
+			writeJSON(writer, 200, map[string]any{"updated": true})
+			return
+		}
 		sessionID, found := strings.CutPrefix(path, "/v2/account/sessions/")
 		if !found || sessionID == "" || strings.Contains(sessionID, "/") {
 			writeError(writer, fault(404, "not_found", "Route not found"))

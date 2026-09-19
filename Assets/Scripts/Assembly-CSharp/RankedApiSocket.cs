@@ -16,9 +16,12 @@ public sealed partial class RankedApi
 	private static readonly Dictionary<string, string> SocketRoutes = new Dictionary<string, string>
 	{
 		{"GET /config", "config.get"}, {"POST /accounts/anonymous", "auth.anonymous"}, {"POST /auth/login", "auth.login"},
+		{"POST /auth/passkey", "auth.passkey"},
 		{"POST /auth/refresh", "auth.refresh"}, {"POST /auth/logout", "auth.logout"}, {"POST /auth/logout-all", "auth.logout_all"},
 		{"GET /account", "account.get"}, {"PATCH /account", "account.update"}, {"DELETE /account", "account.delete"},
 		{"PATCH /account/username", "account.username"}, {"POST /account/claim", "account.claim"}, {"POST /account/password", "account.password"},
+		{"POST /account/passkeys/begin", "account.passkey.begin"}, {"POST /account/passkeys/finish", "account.passkey.finish"},
+		{"GET /account/passkeys", "account.passkeys"},
 		{"POST /account/link-device", "account.link_device"}, {"GET /account/sessions", "account.sessions"}, {"GET /me", "state.get"},
 		{"GET /wallet", "wallet.get"}, {"POST /wallet/consume", "wallet.consume"}, {"GET /inventory", "inventory.get"},
 		{"POST /inventory/consume", "inventory.consume"}, {"POST /inventory/open", "inventory.open"}, {"GET /skins", "skins.get"},
@@ -514,6 +517,12 @@ public sealed partial class RankedApi
 		{
 			operation = "account.session.revoke";
 			bodyJson = AddJsonString(body, "session_id", Uri.UnescapeDataString(cleanPath.Substring(18)));
+			return true;
+		}
+		if (cleanPath.StartsWith("/account/passkeys/", StringComparison.Ordinal) && (method == "PATCH" || method == "DELETE"))
+		{
+			operation = method == "PATCH" ? "account.passkey.rename" : "account.passkey.delete";
+			bodyJson = AddJsonString(body, "credential_id", Uri.UnescapeDataString(cleanPath.Substring(18)));
 			return true;
 		}
 		if (cleanPath.StartsWith("/runs/", StringComparison.Ordinal) && cleanPath.EndsWith("/segments", StringComparison.Ordinal) && method == "POST")

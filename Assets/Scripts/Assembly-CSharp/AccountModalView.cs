@@ -605,7 +605,7 @@ public class AccountModalView : MonoBehaviour
 			}
 			_error = null;
 			_state = State.Secured;
-			FgAccountForm.Refresh(mode == FgAccountForm.Mode.Create ? "Account secured" : "Signed in");
+			FgAccountForm.Refresh();
 		};
 		if (mode == FgAccountForm.Mode.Create)
 		{
@@ -809,7 +809,6 @@ public class AccountModalView : MonoBehaviour
 			_state = State.Secured;
 			ClearFields();
 			Refresh();
-			PopupUI.ShowToast(signUp ? "Account secured" : "Signed in");
 		};
 
 		if (signUp)
@@ -860,7 +859,7 @@ public class AccountModalView : MonoBehaviour
 		Refresh();
 	}
 
-	private void RunSecuredAction(Action<Action<string>> action, string success, bool returnsToOverview)
+	private void RunSecuredAction(Action<Action<string>> action, bool returnsToOverview)
 	{
 		_state = State.Busy;
 		_error = null;
@@ -877,20 +876,19 @@ public class AccountModalView : MonoBehaviour
 			if (returnsToOverview) _panel = Panel.Overview;
 			ClearFields();
 			Refresh();
-			if (!string.IsNullOrEmpty(success)) PopupUI.ShowToast(success);
 		});
 	}
 
 	private void SaveRename()
 	{
 		string displayName = Read(_usernameLegacy, _usernameTmp);
-		RunSecuredAction(done => RankedApi.Instance.RenameAccount(displayName, done), "Display name updated", true);
+		RunSecuredAction(done => RankedApi.Instance.RenameAccount(displayName, done), true);
 	}
 
 	private void SaveUsername()
 	{
 		string username = Read(_usernameLegacy, _usernameTmp);
-		RunSecuredAction(done => RankedApi.Instance.RenameUsername(username, done), "Username updated", true);
+		RunSecuredAction(done => RankedApi.Instance.RenameUsername(username, done), true);
 	}
 
 	private void SavePassword()
@@ -903,7 +901,7 @@ public class AccountModalView : MonoBehaviour
 			Refresh();
 			return;
 		}
-		RunSecuredAction(done => RankedApi.Instance.ChangePassword(currentPassword, newPassword, done), "Password changed", true);
+		RunSecuredAction(done => RankedApi.Instance.ChangePassword(currentPassword, newPassword, done), true);
 	}
 
 	private void LoadSessions()
@@ -973,27 +971,25 @@ public class AccountModalView : MonoBehaviour
 				_panel = Panel.Overview;
 				_sessions = null;
 				Refresh();
-				PopupUI.ShowToast("Signed out");
 				return;
 			}
-			PopupUI.ShowToast("Device signed out");
 			LoadSessions();
 		});
 	}
 
 	private void SignOut()
 	{
-		RunSecuredAction(done => RankedApi.Instance.SignOut(done), "Signed out", true);
+		RunSecuredAction(done => RankedApi.Instance.SignOut(done), true);
 	}
 
 	private void SignOutAll()
 	{
-		RunSecuredAction(done => RankedApi.Instance.SignOutAll(done), "Signed out on all devices", true);
+		RunSecuredAction(done => RankedApi.Instance.SignOutAll(done), true);
 	}
 
 	private void DeletePermanently()
 	{
-		RunSecuredAction(done => RankedApi.Instance.DeleteAccount(done), "Account deleted", true);
+		RunSecuredAction(done => RankedApi.Instance.DeleteAccount(done), true);
 	}
 
 	private void Update()

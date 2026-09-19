@@ -22,6 +22,7 @@ import (
 	"fg-api/internal/gorillaeye"
 	"fg-api/internal/inventory"
 	lootstore "fg-api/internal/loot"
+	"fg-api/internal/passkeys"
 	"fg-api/internal/pg"
 	"fg-api/internal/runs"
 	"fg-api/internal/sim"
@@ -110,6 +111,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	passkeyConfig, err := passkeys.ConfigFromEnv()
+	if err != nil {
+		return err
+	}
 	pgConfig, err := pg.ConfigFromEnv()
 	if err != nil {
 		return err
@@ -161,6 +166,10 @@ func run() error {
 	defer store.Close()
 
 	runStore := runs.NewStore(pool)
+	passkeyService, err := passkeys.New(passkeyConfig, passkeys.NewStore(pool, time.Now))
+	if err != nil {
+		return err
+	}
 	authService := &api.AuthService{
 		Accounts:    accounts.NewStore(pool),
 		Economy:     economy.NewStore(pool),
@@ -172,6 +181,7 @@ func run() error {
 		Tokens:      auth.NewTokens(tokenConfig, time.Now),
 		Revocations: cache,
 		Argon2:      argon2Params,
+		Passkeys:    passkeyService,
 	}
 	runService := &api.RunService{
 		Runs:   runStore,

@@ -235,7 +235,12 @@ func TestSocketStateChangedOnlyReachesSiblingDevices(t *testing.T) {
 }
 
 func TestSocketAccountStateMutationClassification(t *testing.T) {
-	for _, operation := range []string{"account.update", "slot.spin", "run.bananas", "wallet.consume", "inventory.consume", "gatcha.draw"} {
+	for _, operation := range []string{
+		"account.update", "account.delete", "account.username", "account.claim", "account.password",
+		"account.passkey.finish", "account.passkey.rename", "account.passkey.delete",
+		"account.session.revoke", "account.link_device", "auth.logout", "auth.logout_all",
+		"slot.spin", "run.bananas", "wallet.consume", "inventory.consume", "gatcha.draw",
+	} {
 		if !changesAccountState(socketCommand{Op: operation}) {
 			t.Fatalf("%s should invalidate sibling account state", operation)
 		}
