@@ -17,6 +17,7 @@ public sealed partial class RankedApi
 	{
 		{"GET /config", "config.get"}, {"POST /accounts/anonymous", "auth.anonymous"}, {"POST /auth/login", "auth.login"},
 		{"POST /auth/passkey", "auth.passkey"},
+		{"POST /auth/passkey/begin", "auth.passkey.begin"},
 		{"POST /auth/refresh", "auth.refresh"}, {"POST /auth/logout", "auth.logout"}, {"POST /auth/logout-all", "auth.logout_all"},
 		{"GET /account", "account.get"}, {"PATCH /account", "account.update"}, {"DELETE /account", "account.delete"},
 		{"PATCH /account/username", "account.username"}, {"POST /account/claim", "account.claim"}, {"POST /account/password", "account.password"},
@@ -52,6 +53,7 @@ public sealed partial class RankedApi
 	[DllImport("__Internal")] private static extern int FgSocketSend(string message);
 	[DllImport("__Internal")] private static extern int FgSocketSendBinary(byte[] message, int messageLength);
 	[DllImport("__Internal")] private static extern int FgSocketReceiveBinary(byte[] target, int targetCapacity);
+	[DllImport("__Internal")] private static extern int FgSocketIsOpen();
 	[DllImport("__Internal")] private static extern void FgSocketClose();
 #endif
 
@@ -158,7 +160,16 @@ public sealed partial class RankedApi
 	private void Update()
 	{
 #if UNITY_WEBGL && !UNITY_EDITOR
+		if (socketState == 2 && FgSocketIsOpen() == 0)
+		{
+			OnFgSocketClosed("WebSocket connection lost");
+		}
 		PumpSocketEvents();
+#else
+		if (socketState == 2 && (nativeSocket == null || nativeSocket.State != WebSocketState.Open))
+		{
+			OnFgSocketClosed("WebSocket connection lost");
+		}
 #endif
 		if (socketDestroyed || socketState != 0 || socketResyncQueued || !HasSession
 			|| Time.realtimeSinceStartup < socketRetryAt) return;

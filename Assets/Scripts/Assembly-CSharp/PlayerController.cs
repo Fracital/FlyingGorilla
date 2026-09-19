@@ -228,9 +228,16 @@ public class PlayerController : MonoBehaviour
 			_accumulator = 0f;
 		}
 		float wave = Mathf.Cos(Time.time * Mathf.PI * 3f);
-		Quaternion rotation = Quaternion.Euler(0f, 0f, _currentPos * 75f * 0.5f) * Quaternion.AngleAxis(wave * 0.4f, transform.right);
+		float renderPos = _currentPos;
+		if (playing)
+		{
+			float renderTarget = PlayerInput.InputX * 2f;
+			float lateralRate = Mathf.Clamp(ChunkController.Instance.startObstacleInterval * Speed / 14f, 25f, 50f) * 0.7f;
+			renderPos = Mathf.MoveTowards(_currentPos, renderTarget, lateralRate * _accumulator);
+		}
+		Quaternion rotation = Quaternion.Euler(0f, 0f, renderPos * 75f * 0.5f) * Quaternion.AngleAxis(wave * 0.4f, transform.right);
 		float z = _simZ + ChunkController.Instance.startObstacleInterval * (Speed * _accumulator) / 14f;
-		transform.SetPositionAndRotation(new Vector3(_currentPos, 1f, z), rotation);
+		transform.SetPositionAndRotation(new Vector3(renderPos, 1f, z), rotation);
 	}
 
 	// One authoritative tick. Server replay in internal/sim/sim.go mirrors this exactly.

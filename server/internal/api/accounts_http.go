@@ -526,28 +526,32 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 				_ = service.Accounts.SetPassword(ctx, account.ID, upgraded)
 			}
 		}
-		if service.Passkeys != nil {
-			user, userErr := service.passkeyUser(ctx, account)
-			if userErr != nil {
-				writeError(writer, userErr)
-				return
-			}
-			if user.HasCredentials() {
-				ceremonyID, options, beginErr := service.Passkeys.BeginAssertion(ctx, user)
-				if beginErr != nil {
-					writeError(writer, beginErr)
-					return
-				}
-				writeJSON(writer, http.StatusAccepted, map[string]any{"ceremony_id": ceremonyID, "options": options})
-				return
-			}
-		}
 		tokens, err := service.issue(ctx, account, request, ip)
 		if err != nil {
 			writeError(writer, err)
 			return
 		}
 		writeJSON(writer, 200, map[string]any{"account": accountView(account), "tokens": tokens})
+
+	case "/v2/auth/passkey/begin":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		if service.Passkeys == nil {
+			writeError(writer, passkeyFault(passkeys.ErrDisabled))
+			return
+		}
+		if err := decode(writer, request, &struct{}{}); err != nil {
+			writeError(writer, err)
+			return
+		}
+		ceremonyID, options, err := service.Passkeys.BeginDiscoverableAssertion(ctx)
+		if err != nil {
+			writeError(writer, passkeyFault(err))
+			return
+		}
+		writeJSON(writer, http.StatusOK, map[string]any{"ceremony_id": ceremonyID, "options": options})
 
 	case "/v2/auth/passkey":
 		if request.Method != http.MethodPost {
@@ -563,7 +567,7 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 			writeError(writer, err)
 			return
 		}
-		user, err := service.Passkeys.FinishAssertion(ctx, body.CeremonyID, bytes.NewReader(body.Credential), func(ctx context.Context, accountID string) (passkeys.User, error) {
+		user, err := service.Passkeys.FinishDiscoverableAssertion(ctx, body.CeremonyID, bytes.NewReader(body.Credential), func(ctx context.Context, accountID string) (passkeys.User, error) {
 			account, loadErr := service.Accounts.ByID(ctx, accountID)
 			if loadErr != nil || account.Disabled {
 				return passkeys.User{}, accounts.ErrNotFound

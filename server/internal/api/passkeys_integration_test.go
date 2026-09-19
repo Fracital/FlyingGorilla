@@ -33,7 +33,7 @@ func TestPasskeyAssertionRequestDoesNotRequireEnrollmentName(t *testing.T) {
 	}
 }
 
-func TestPasswordLoginRequiresPasskeyOnlyWhenEnrolled(t *testing.T) {
+func TestPasswordAndPasskeyLoginAreIndependent(t *testing.T) {
 	dsn := os.Getenv("FG_TEST_POSTGRES_DSN")
 	if dsn == "" {
 		t.Skip("FG_TEST_POSTGRES_DSN is not set")
@@ -93,22 +93,32 @@ func TestPasswordLoginRequiresPasskeyOnlyWhenEnrolled(t *testing.T) {
 	if err := passkeyStore.SaveCredential(ctx, account.ID, "example.com", webauthn.Credential{ID: []byte("login-credential"), PublicKey: []byte("public-key")}); err != nil {
 		t.Fatal(err)
 	}
-	handoff := call(legacy.handler, "POST", "/v2/auth/login", "", map[string]any{"username": username, "password": password})
-	if handoff.Code != 202 {
-		t.Fatalf("passkey login HTTP %d: %s", handoff.Code, handoff.Body)
+	passwordLogin := call(legacy.handler, "POST", "/v2/auth/login", "", map[string]any{"username": username, "password": password})
+	if passwordLogin.Code != 200 {
+		t.Fatalf("password login with enrolled passkey HTTP %d: %s", passwordLogin.Code, passwordLogin.Body)
 	}
 	var body map[string]json.RawMessage
-	if err := json.Unmarshal(handoff.Body.Bytes(), &body); err != nil {
+	if err := json.Unmarshal(passwordLogin.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if len(body["ceremony_id"]) == 0 || len(body["options"]) == 0 || len(body["tokens"]) != 0 {
-		t.Fatalf("unexpected handoff: %s", handoff.Body)
+	if len(body["tokens"]) == 0 || len(body["ceremony_id"]) != 0 {
+		t.Fatalf("password login did not issue tokens directly: %s", passwordLogin.Body)
 	}
 	var sessionsAfter int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM sessions WHERE account_id = $1", account.ID).Scan(&sessionsAfter); err != nil {
 		t.Fatal(err)
 	}
-	if sessionsAfter != sessionsBefore {
-		t.Fatalf("password handoff minted a session: before=%d after=%d", sessionsBefore, sessionsAfter)
+	if sessionsAfter != sessionsBefore+1 {
+		t.Fatalf("password login sessions: before=%d after=%d", sessionsBefore, sessionsAfter)
+	}
+	begin := call(legacy.handler, "POST", "/v2/auth/passkey/begin", "", map[string]any{})
+	if begin.Code != 200 {
+		t.Fatalf("passkey begin HTTP %d: %s", begin.Code, begin.Body)
+	}
+	if err := json.Unmarshal(begin.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body["ceremony_id"]) == 0 || len(body["options"]) == 0 || len(body["tokens"]) != 0 {
+		t.Fatalf("unexpected passkey begin: %s", begin.Body)
 	}
 }

@@ -2,6 +2,7 @@ package gorillaeye
 
 import (
 	"encoding/base64"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -237,6 +238,40 @@ func TestValidateRejectsUnreportedDeath(t *testing.T) {
 	verdict := validator.Validate(run, level, state, segment, segmentDuration(run, 300), time.Now())
 	if verdict.Accepted || verdict.Reason != ReasonDeathDetected {
 		t.Fatalf("got accepted=%v reason=%s", verdict.Accepted, verdict.Reason)
+	}
+}
+
+func TestValidateDoesNotKillBeforeUnityProductionTrace(t *testing.T) {
+	file, err := os.Open("../../config/sim-v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	config, err := sim.LoadConfig(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	level, err := sim.GenerateLevel(config, 17926530274674441210, 58)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputs, err := DecodeInputs("IwAjZAIAEJwGAApkDwAVnAMAC2QBABScAwAlZAUAJJwFABtkBAAInA", 300)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientState := sim.State{
+		Tick: 300, PosX: -2, PosZ: 244.05945, Speed: 50, Score: 50.1251,
+		Bananas: 1, Alive: true,
+	}
+	run := testRun()
+	run.Level = 58
+	validator := testValidator()
+	validator.Config = config
+	verdict := validator.Validate(run, level, sim.NewState(config, level),
+		Segment{Index: 0, Inputs: inputs, ClientState: clientState},
+		segmentDuration(run, len(inputs)), time.Now())
+	if !verdict.Accepted || verdict.Settled || !verdict.ServerState.Alive {
+		t.Fatalf("honest production trace rejected or killed early: %+v", verdict)
 	}
 }
 

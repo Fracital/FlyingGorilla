@@ -681,49 +681,67 @@ public sealed partial class RankedApi
 		if (error == null)
 		{
 			AccountResponse reply = ParseAccount(payload);
-			if (reply?.tokens == null || reply.account == null)
+			if (reply?.tokens == null || reply.account == null) error = "Invalid sign-in response";
+			else AdoptLoginSession(reply);
+		}
+		if (error == null) yield return RefreshProgress();
+		callback?.Invoke(error);
+	}
+
+	public void LoginPasskey(Action<string> callback)
+	{
+		Enqueue(LoginPasskeyJob(callback), callback);
+	}
+
+	private IEnumerator LoginPasskeyJob(Action<string> callback)
+	{
+		if (!FgAccountForm.PasskeysSupported)
+		{
+			callback?.Invoke("Passkeys require a supported browser");
+			yield break;
+		}
+		int generation = accountGeneration;
+		string payload = null;
+		yield return RequestWithToken("POST", "/auth/passkey/begin", new { }, null, text => payload = text);
+		if (generation != accountGeneration) { callback?.Invoke("Account changed"); yield break; }
+		if (error == null)
+		{
+			bool complete = false;
+			string credentialRequest = null;
+			FgAccountForm.PerformPasskey(payload, false, (requestJson, failure) =>
 			{
-				PasskeyChallenge challenge = JsonUtility.FromJson<PasskeyChallenge>(payload);
-				if (string.IsNullOrEmpty(challenge?.ceremony_id)) error = "Invalid sign-in response";
-				else if (!FgAccountForm.Supported) error = "Passkey sign-in requires a supported browser";
-				else
-				{
-					bool complete = false;
-					string credentialRequest = null;
-					FgAccountForm.PerformPasskey(payload, false, (requestJson, failure) =>
-					{
-						credentialRequest = requestJson;
-						error = failure;
-						complete = true;
-					});
-					yield return new WaitUntil(() => complete);
-					if (error == null)
-					{
-						payload = null;
-						yield return RequestWithToken("POST", "/auth/passkey", credentialRequest, null, text => payload = text);
-						reply = error == null ? ParseAccount(payload) : null;
-						if (error == null && (reply?.tokens == null || reply.account == null)) error = "Invalid passkey response";
-					}
-				}
-			}
+				credentialRequest = requestJson;
+				error = failure;
+				complete = true;
+			});
+			yield return new WaitUntil(() => complete);
 			if (error == null)
 			{
-				// Signing in adopts a different account, so local progress must not leak across.
-				saved.server_cleared_level = -1;
-				saved.pending_inventory_refresh = false;
-				saved.pending_consume = null;
-				saved.pending_open = null;
-				saved.pending_gatcha = null;
-				saved.pending_skin_upgrade = null;
-				saved.pending_slot_spin = null;
-				saved.pending_slot_level = 0;
-				if (saved.pending_segments == null) saved.pending_segments = new List<PendingSegment>();
-				else saved.pending_segments.Clear();
-				AdoptSession(reply);
+				payload = null;
+				yield return RequestWithToken("POST", "/auth/passkey", credentialRequest, null, text => payload = text);
+				AccountResponse reply = error == null ? ParseAccount(payload) : null;
+				if (error == null && (reply?.tokens == null || reply.account == null)) error = "Invalid passkey response";
+				else if (error == null) AdoptLoginSession(reply);
 			}
 		}
 		if (error == null) yield return RefreshProgress();
 		callback?.Invoke(error);
+	}
+
+	private void AdoptLoginSession(AccountResponse reply)
+	{
+		// Signing in adopts a different account, so local progress must not leak across.
+		saved.server_cleared_level = -1;
+		saved.pending_inventory_refresh = false;
+		saved.pending_consume = null;
+		saved.pending_open = null;
+		saved.pending_gatcha = null;
+		saved.pending_skin_upgrade = null;
+		saved.pending_slot_spin = null;
+		saved.pending_slot_level = 0;
+		if (saved.pending_segments == null) saved.pending_segments = new List<PendingSegment>();
+		else saved.pending_segments.Clear();
+		AdoptSession(reply);
 	}
 
 	public void AddPasskey(Action<string> callback)
@@ -733,7 +751,7 @@ public sealed partial class RankedApi
 
 	private IEnumerator AddPasskeyJob(Action<string> callback)
 	{
-		if (!FgAccountForm.Supported)
+		if (!FgAccountForm.PasskeysSupported)
 		{
 			callback?.Invoke("Passkeys require a supported browser");
 			yield break;

@@ -48,6 +48,9 @@ public class FgAccountForm : MonoBehaviour
 	private static extern int FgAccountFormSupported();
 
 	[DllImport("__Internal")]
+	private static extern int FgPasskeySupported();
+
+	[DllImport("__Internal")]
 	private static extern void FgAccountFormOpen(string objectName, int mode, string username, string accountJson);
 
 	[DllImport("__Internal")]
@@ -88,6 +91,18 @@ public class FgAccountForm : MonoBehaviour
 	}
 
 	public static bool IsOpen { get; private set; }
+
+	public static bool PasskeysSupported
+	{
+		get
+		{
+#if UNITY_WEBGL && !UNITY_EDITOR
+			return FgPasskeySupported() != 0;
+#else
+			return false;
+#endif
+		}
+	}
 
 	private static FgAccountForm Host()
 	{
@@ -212,6 +227,11 @@ public class FgAccountForm : MonoBehaviour
 
 	public static void PerformPasskey(string challengeJson, bool create, Action<string, string> callback)
 	{
+		if (!PasskeysSupported)
+		{
+			callback?.Invoke(null, "Passkeys require a supported browser");
+			return;
+		}
 		Host();
 		_onPasskey = callback;
 #if UNITY_WEBGL && !UNITY_EDITOR
@@ -341,6 +361,9 @@ public class FgAccountForm : MonoBehaviour
 					if (failure != null) Fail(failure);
 					else refreshPasskeys();
 				});
+				break;
+			case 14:
+				api.LoginPasskey(done);
 				break;
 			default:
 				Fail("Unknown account action");

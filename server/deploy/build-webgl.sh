@@ -10,6 +10,12 @@ LOG_FILE="${LOG_FILE:-/tmp/fg-webgl-build.log}"
 [ -x "$UNITY_BIN" ] || { echo "build: Unity not executable at $UNITY_BIN" >&2; exit 1; }
 [ -d "$PROJECT_DIR/Assets" ] || { echo "build: no Unity project at $PROJECT_DIR" >&2; exit 1; }
 
+echo "build: validating account layout and cache gates"
+node --test \
+  "$PROJECT_DIR/server/deploy/test_account_form.cjs" \
+  "$PROJECT_DIR/server/deploy/test_gameplay_shortcuts.cjs" \
+  "$PROJECT_DIR/server/deploy/test_cache.cjs"
+
 # Batchmode cannot take the project lock while the editor has it open.
 if [ -f "$PROJECT_DIR/Temp/UnityLockfile" ] && fuser "$PROJECT_DIR/Temp/UnityLockfile" >/dev/null 2>&1; then
   echo "build: Unity editor has $PROJECT_DIR open; close it first" >&2

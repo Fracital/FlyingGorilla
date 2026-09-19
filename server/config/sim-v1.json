@@ -45,24 +45,7 @@
     {
       "id": "StageParts_pinbit_Right",
       "animated": false,
-      "bands": [
-        {
-          "z_offset": -0.19644,
-          "z_depth": 0.49287,
-          "min_x": 0.65356,
-          "max_x": 1.14644,
-          "min_y": 1.06046,
-          "max_y": 2.03954,
-          "motion": {
-            "kind": "",
-            "pivot_x": 0,
-            "pivot_y": 0,
-            "direction": 0,
-            "move_dx": 0,
-            "move_dy": 0
-          }
-        }
-      ]
+      "bands": []
     },
     {
       "id": "StageParts_BlockLeft",
@@ -105,24 +88,7 @@
     {
       "id": "StageParts_pinbit_Left",
       "animated": false,
-      "bands": [
-        {
-          "z_offset": -0.19644,
-          "z_depth": 0.49287,
-          "min_x": -1.14644,
-          "max_x": -0.65356,
-          "min_y": 1.06046,
-          "max_y": 2.03954,
-          "motion": {
-            "kind": "",
-            "pivot_x": 0,
-            "pivot_y": 0,
-            "direction": 0,
-            "move_dx": 0,
-            "move_dy": 0
-          }
-        }
-      ]
+      "bands": []
     },
     {
       "id": "StageParts_BlockRight",
@@ -271,24 +237,7 @@
     {
       "id": "StageParts_pinbit_Cecter",
       "animated": false,
-      "bands": [
-        {
-          "z_offset": -0.19644,
-          "z_depth": 0.49287,
-          "min_x": -0.24644,
-          "max_x": 0.24644,
-          "min_y": 1.06046,
-          "max_y": 2.03954,
-          "motion": {
-            "kind": "",
-            "pivot_x": 0,
-            "pivot_y": 0,
-            "direction": 0,
-            "move_dx": 0,
-            "move_dy": 0
-          }
-        }
-      ]
+      "bands": []
     },
     {
       "id": "StageParts_BlockLeftCenter",
@@ -369,24 +318,7 @@
     {
       "id": "StageParts_pinbit_Hard",
       "animated": false,
-      "bands": [
-        {
-          "z_offset": -0.19644,
-          "z_depth": 0.49287,
-          "min_x": -0.24644,
-          "max_x": 0.24644,
-          "min_y": 1.06046,
-          "max_y": 2.03954,
-          "motion": {
-            "kind": "",
-            "pivot_x": 0,
-            "pivot_y": 0,
-            "direction": 0,
-            "move_dx": 0,
-            "move_dy": 0
-          }
-        }
-      ]
+      "bands": []
     },
     {
       "id": "StageParts_Hammer Center Variant",

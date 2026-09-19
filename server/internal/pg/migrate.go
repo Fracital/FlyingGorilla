@@ -48,13 +48,16 @@ var migrations = []string{
 	`CREATE INDEX IF NOT EXISTS passkey_credentials_account_idx ON passkey_credentials (account_id, rp_id)`,
 	`CREATE TABLE IF NOT EXISTS passkey_ceremonies (
 		id text PRIMARY KEY,
-		account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+		account_id uuid REFERENCES accounts(id) ON DELETE CASCADE,
 		rp_id text NOT NULL,
-		kind text NOT NULL CHECK (kind IN ('enrollment', 'assertion')),
+		kind text NOT NULL CHECK (kind IN ('enrollment', 'assertion', 'discoverable_assertion')),
 		session jsonb NOT NULL,
 		expires_at timestamptz NOT NULL,
 		created_at timestamptz NOT NULL DEFAULT now()
 	)`,
+	`ALTER TABLE passkey_ceremonies ALTER COLUMN account_id DROP NOT NULL`,
+	`ALTER TABLE passkey_ceremonies DROP CONSTRAINT IF EXISTS passkey_ceremonies_kind_check`,
+	`ALTER TABLE passkey_ceremonies ADD CONSTRAINT passkey_ceremonies_kind_check CHECK (kind IN ('enrollment', 'assertion', 'discoverable_assertion'))`,
 	`CREATE INDEX IF NOT EXISTS passkey_ceremonies_expiry_idx ON passkey_ceremonies (expires_at)`,
 }
 

@@ -43,7 +43,13 @@ mergeInto(LibraryManager.library, {
         }
       };
       socket.onerror = function () {
-        if (Module.fgSocket === socket) { send("OnFgSocketClosed", "WebSocket error"); }
+        if (Module.fgSocket === socket) {
+          Module.fgSocket = null;
+          Module.fgSocketInbox = [];
+          Module.fgSocketInboxBytes = 0;
+          try { socket.close(); } catch (e) { }
+          send("OnFgSocketClosed", "WebSocket error");
+        }
       };
       socket.onclose = function (event) {
         if (Module.fgSocket === socket) {
@@ -84,6 +90,11 @@ mergeInto(LibraryManager.library, {
     inbox.shift();
     Module.fgSocketInboxBytes -= message.length;
     return message.length;
+  },
+
+  FgSocketIsOpen: function () {
+    var socket = Module.fgSocket;
+    return socket && socket.readyState === WebSocket.OPEN ? 1 : 0;
   },
 
   FgSocketClose: function () {

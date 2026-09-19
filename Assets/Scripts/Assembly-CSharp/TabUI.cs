@@ -29,6 +29,11 @@ public class TabUI : MonoBehaviour
 
 	private Tab currentTab;
 
+	public bool IsCurrentTabContent(UIView content)
+	{
+		return content != null && currentTab != null && currentTab.tabContent == content;
+	}
+
 	private void Awake()
 	{
 		foreach (Tab tab in tabs)

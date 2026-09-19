@@ -32,7 +32,10 @@ public class StageClearView : UIView
 		{
 			DOVirtual.DelayedCall(0.3f, delegate
 			{
-				ShowLevelClearUi();
+				if (GamePlayManager.CurrentState == GameState.LevelClear)
+				{
+					ShowLevelClearUi();
+				}
 			});
 		});
 		base.Awake();

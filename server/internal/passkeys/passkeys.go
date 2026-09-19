@@ -255,8 +255,25 @@ func (store *Store) createCeremony(ctx context.Context, accountID, rpID, kind st
 	return id, nil
 }
 
+func (store *Store) createDiscoverableCeremony(ctx context.Context, rpID string, session webauthn.SessionData) (string, error) {
+	body, err := json.Marshal(session)
+	if err != nil {
+		return "", fmt.Errorf("passkeys: encode ceremony: %w", err)
+	}
+	bytes := make([]byte, 24)
+	if _, err := rand.Read(bytes); err != nil {
+		return "", err
+	}
+	id := hex.EncodeToString(bytes)
+	_, err = store.pool.Exec(ctx, `INSERT INTO passkey_ceremonies (id, account_id, rp_id, kind, session, expires_at) VALUES ($1, NULL, $2, 'discoverable_assertion', $3, $4)`, id, rpID, body, store.now().Add(ceremonyTTL))
+	if err != nil {
+		return "", fmt.Errorf("passkeys: create discoverable ceremony: %w", err)
+	}
+	return id, nil
+}
+
 func (store *Store) consumeCeremony(ctx context.Context, id, rpID, kind string) (string, webauthn.SessionData, error) {
-	var accountID string
+	var accountID *string
 	var body []byte
 	err := store.pool.QueryRow(ctx, `DELETE FROM passkey_ceremonies WHERE id = $1 AND rp_id = $2 AND kind = $3 AND expires_at > $4 RETURNING account_id::text, session`, id, rpID, kind, store.now()).Scan(&accountID, &body)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -269,7 +286,10 @@ func (store *Store) consumeCeremony(ctx context.Context, id, rpID, kind string) 
 	if err := json.Unmarshal(body, &session); err != nil {
 		return "", webauthn.SessionData{}, fmt.Errorf("passkeys: decode ceremony: %w", err)
 	}
-	return accountID, session, nil
+	if accountID == nil {
+		return "", session, nil
+	}
+	return *accountID, session, nil
 }
 
 type Service struct {
@@ -290,7 +310,8 @@ func New(config Config, store *Store) (*Service, error) {
 }
 
 func (service *Service) BeginEnrollment(ctx context.Context, user User) (string, *protocol.CredentialCreation, error) {
-	options, session, err := service.WebAuthn.BeginRegistration(user)
+	options, session, err := service.WebAuthn.BeginRegistration(user,
+		webauthn.WithResidentKeyRequirement(protocol.ResidentKeyRequirementRequired))
 	if err != nil {
 		return "", nil, err
 	}
@@ -328,6 +349,42 @@ func (service *Service) BeginAssertion(ctx context.Context, user User) (string, 
 	}
 	id, err := service.Store.createCeremony(ctx, user.ID, service.Config.RPID, "assertion", *session)
 	return id, options, err
+}
+
+func (service *Service) BeginDiscoverableAssertion(ctx context.Context) (string, *protocol.CredentialAssertion, error) {
+	options, session, err := service.WebAuthn.BeginDiscoverableLogin()
+	if err != nil {
+		return "", nil, err
+	}
+	id, err := service.Store.createDiscoverableCeremony(ctx, service.Config.RPID, *session)
+	return id, options, err
+}
+
+func (service *Service) FinishDiscoverableAssertion(ctx context.Context, ceremonyID string, response io.Reader, loadUser func(context.Context, string) (User, error)) (User, error) {
+	accountID, session, err := service.Store.consumeCeremony(ctx, ceremonyID, service.Config.RPID, "discoverable_assertion")
+	if err != nil || accountID != "" {
+		return User{}, ErrInvalidCeremony
+	}
+	parsed, err := protocol.ParseCredentialRequestResponseBody(response)
+	if err != nil {
+		return User{}, err
+	}
+	var authenticated User
+	credential, err := service.WebAuthn.ValidateDiscoverableLogin(func(rawID, userHandle []byte) (webauthn.User, error) {
+		user, loadErr := loadUser(ctx, string(userHandle))
+		if loadErr != nil {
+			return nil, loadErr
+		}
+		authenticated = user
+		return user, nil
+	}, session, parsed)
+	if err != nil || authenticated.ID == "" {
+		return User{}, err
+	}
+	if err := service.Store.SaveCredential(ctx, authenticated.ID, service.Config.RPID, *credential); err != nil {
+		return User{}, err
+	}
+	return authenticated, nil
 }
 
 func (service *Service) FinishAssertion(ctx context.Context, ceremonyID string, response io.Reader, loadUser func(context.Context, string) (User, error)) (User, error) {

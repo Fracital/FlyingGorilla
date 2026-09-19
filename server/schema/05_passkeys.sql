@@ -13,9 +13,9 @@ CREATE INDEX passkey_credentials_account_idx ON passkey_credentials (account_id,
 
 CREATE TABLE passkey_ceremonies (
 	id         text PRIMARY KEY,
-	account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+	account_id uuid REFERENCES accounts(id) ON DELETE CASCADE,
 	rp_id      text NOT NULL,
-	kind       text NOT NULL CHECK (kind IN ('enrollment', 'assertion')),
+	kind       text NOT NULL CHECK (kind IN ('enrollment', 'assertion', 'discoverable_assertion')),
 	session    jsonb NOT NULL,
 	expires_at timestamptz NOT NULL,
 	created_at timestamptz NOT NULL DEFAULT now()

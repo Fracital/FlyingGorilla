@@ -28,13 +28,13 @@ public static class Settings
 
 	public const int MaxFrameRate = 240;
 
-	public const int DefaultFrameRate = 60;
-
 	public static int FrameRate;
 
 	static Settings()
 	{
-		FrameRate = Mathf.Clamp(PlayerPrefs.GetInt("FrameRate", DefaultFrameRate), MinFrameRate, MaxFrameRate);
+		FrameRate = PlayerPrefs.HasKey("FrameRate")
+			? Mathf.Clamp(PlayerPrefs.GetInt("FrameRate"), MinFrameRate, MaxFrameRate)
+			: CalculateDefaultFrameRate();
 		TapToMove = PlayerPrefs.GetInt("TapToMove", 1) == 1;
 		MouseMode = PlayerPrefs.GetInt("MouseMode", 0) == 1;
 		graphicValue = PlayerPrefs.GetInt("GraphicValue", 1);
@@ -43,6 +43,16 @@ public static class Settings
 		PlayerName = PlayerPrefs.GetString("PlayerName", string.Empty);
 		MMVibrationManager.SetHapticsActive(Vibration);
 		ApplyFrameRate();
+	}
+
+	private static int CalculateDefaultFrameRate()
+	{
+		double refreshRate = Screen.currentResolution.refreshRateRatio.value;
+		if (double.IsNaN(refreshRate) || double.IsInfinity(refreshRate) || refreshRate <= 0.0)
+		{
+			refreshRate = 60.0;
+		}
+		return Mathf.Clamp(Mathf.RoundToInt((float)refreshRate), MinFrameRate, MaxFrameRate);
 	}
 
 	// Touching the class runs the static constructor, so the cap is applied before the

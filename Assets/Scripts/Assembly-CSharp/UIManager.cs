@@ -77,7 +77,11 @@ public class UIManager : MonoBehaviour
 		// silently flips the level/endless switch. Nothing here uses keyboard UI navigation.
 		if (EventSystem.current != null && EventSystem.current.currentSelectedGameObject != null)
 		{
-			EventSystem.current.SetSelectedGameObject(null);
+			GameObject selected = EventSystem.current.currentSelectedGameObject;
+			if (selected.GetComponent<Button>() != null || selected.GetComponent<Toggle>() != null)
+			{
+				EventSystem.current.SetSelectedGameObject(null);
+			}
 		}
 		// Space, middle click, or pressing left + right click at the same time triggers the primary action.
 		bool primaryDown = Input.GetKeyDown(KeyCode.Space)
@@ -126,6 +130,23 @@ public class UIManager : MonoBehaviour
 		// Title menu: same action as the level start button.
 		if (GameController.CurrentState == MainState.Title)
 		{
+			// The Play content remains active in the hierarchy while another bottom tab
+			// is selected, so button visibility is not a reliable gate. Require the
+			// primary TabUI to report mainView as its actual current content.
+			TabUI[] tabUIs = FindObjectsByType<TabUI>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+			bool playTabSelected = false;
+			for (int i = 0; i < tabUIs.Length; i++)
+			{
+				if (tabUIs[i].IsCurrentTabContent(mainView))
+				{
+					playTabSelected = true;
+					break;
+				}
+			}
+			if (!playTabSelected)
+			{
+				return;
+			}
 			SettingView settingView = FindAnyObjectByType<SettingView>();
 			if (settingView != null && settingView.gameObject.activeInHierarchy)
 			{
@@ -195,6 +216,11 @@ public class UIManager : MonoBehaviour
 
 	private void BeginLoadingLevel()
 	{
+		gameOverView.HideImmediately();
+		gameOverViewOverlay.HideImmediately();
+		stageClearView.HideImmediately();
+		mainView.HideImmediately();
+		tabView.HideImmediately();
 		if (!isAdShowedInThisScene)
 		{
 			isAdShowedInThisScene = true;

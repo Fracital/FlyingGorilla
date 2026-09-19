@@ -508,6 +508,7 @@ var socketRoutes = map[string]socketRoute{
 	"title.get":              {http.MethodGet, "/v1/title-data", false},
 	"auth.anonymous":         {http.MethodPost, "/v2/accounts/anonymous", false},
 	"auth.login":             {http.MethodPost, "/v2/auth/login", false},
+	"auth.passkey.begin":     {http.MethodPost, "/v2/auth/passkey/begin", false},
 	"auth.passkey":           {http.MethodPost, "/v2/auth/passkey", false},
 	"auth.refresh":           {http.MethodPost, "/v2/auth/refresh", false},
 	"auth.logout":            {http.MethodPost, "/v2/auth/logout", true},

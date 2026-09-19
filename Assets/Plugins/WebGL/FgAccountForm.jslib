@@ -6,6 +6,14 @@ mergeInto(LibraryManager.library, {
     return (typeof document !== "undefined") ? 1 : 0;
   },
 
+  FgPasskeySupported: function () {
+    return (typeof window !== "undefined" && window.isSecureContext &&
+      typeof window.PublicKeyCredential === "function" &&
+      typeof navigator !== "undefined" && navigator.credentials &&
+      typeof navigator.credentials.get === "function" &&
+      typeof navigator.credentials.create === "function") ? 1 : 0;
+  },
+
   // mode: 0 = sign in, 1 = create/secure account
   FgAccountFormOpen: function (objectNamePtr, modeValue, usernamePtr, accountJsonPtr) {
     var objectName = UTF8ToString(objectNamePtr);
@@ -14,6 +22,9 @@ mergeInto(LibraryManager.library, {
     var account = {};
     try { account = JSON.parse(accountJson); } catch (e) { account = {}; }
     var mode = modeValue | 0;
+    var passkeysSupported = !!(window.isSecureContext &&
+      typeof window.PublicKeyCredential === "function" && navigator.credentials &&
+      typeof navigator.credentials.get === "function" && typeof navigator.credentials.create === "function");
     var panel = "overview";
     var pendingIntent = null;
     var pendingPasskeyRequest = null;
@@ -36,6 +47,26 @@ mergeInto(LibraryManager.library, {
 
     var overlay = document.createElement("div");
     overlay.id = "fg-account-overlay";
+    var phoneUserAgent = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "");
+    var touchDevice = navigator.maxTouchPoints > 0 ||
+      (window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+    var phoneLayout = phoneUserAgent || touchDevice;
+    if (phoneLayout) { overlay.classList.add("fg-account-phone"); }
+
+    // FG_ACCOUNT_LAYOUT_BEGIN
+    var updateAccountViewport = function () {
+      var viewport = window.visualViewport;
+      var viewportWidth = Math.round(viewport ? viewport.width : window.innerWidth);
+      var viewportHeight = Math.round(viewport ? viewport.height : window.innerHeight);
+      // Use one coordinate system throughout. screen.width is not interchangeable
+      // with CSS viewport pixels when Android browsers expose a desktop layout viewport.
+      var uiScale = phoneLayout ? Math.max(1, Math.min(1.8, viewportWidth / 430)) : 1;
+      overlay.style.setProperty("--fg-account-viewport-width", viewportWidth + "px");
+      overlay.style.setProperty("--fg-account-viewport-height", viewportHeight + "px");
+      overlay.style.setProperty("--fg-account-scale", uiScale.toFixed(3));
+    };
+    updateAccountViewport();
+    // FG_ACCOUNT_LAYOUT_END
 
     // A real form with a submit button is what triggers the browser's
     // save-password prompt; action/method are never actually used.
@@ -107,7 +138,7 @@ mergeInto(LibraryManager.library, {
 
     var signUp = document.createElement("button");
     signUp.type = "submit";
-    signUp.className = "fg-account-secondary";
+    signUp.className = "fg-account-secondary fg-account-sign-up";
     signUp.textContent = "Sign up";
     signUp.addEventListener("click", function () {
       intent = 1;
@@ -133,6 +164,13 @@ mergeInto(LibraryManager.library, {
     actions.className = "fg-account-actions";
     actions.appendChild(signUp);
     actions.appendChild(logIn);
+    var passkeyLogin = document.createElement("button");
+    passkeyLogin.type = "button";
+    passkeyLogin.className = "fg-account-secondary fg-account-passkey-login";
+    passkeyLogin.textContent = "Sign in with passkey";
+    passkeyLogin.hidden = !passkeysSupported;
+    passkeyLogin.addEventListener("click", function () { sendIntent(14); });
+    actions.appendChild(passkeyLogin);
 
     var guestPanel = document.createElement("div");
     guestPanel.className = "fg-account-panel";
@@ -266,7 +304,7 @@ mergeInto(LibraryManager.library, {
     var signOutAll = actionButton("Sign out all devices", "fg-account-secondary", function () {
       sendIntent(6);
     });
-    var showDelete = actionButton("Delete account", "fg-account-danger", function () {
+    var showDelete = actionButton("Delete account", "fg-account-danger fg-account-delete-account", function () {
       openPanel("delete");
     });
     var confirmDelete = actionButton("Delete permanently", "fg-account-danger", function () {
@@ -333,6 +371,7 @@ mergeInto(LibraryManager.library, {
     managementActions.appendChild(renameUsername);
     managementActions.appendChild(changePassword);
     managementActions.appendChild(managePasskeys);
+    managePasskeys.hidden = !passkeysSupported;
     managementActions.appendChild(sessions);
     managementActions.appendChild(signOut);
     managementActions.appendChild(showDelete);
@@ -346,13 +385,14 @@ mergeInto(LibraryManager.library, {
     sessionsView.appendChild(sessionsList);
     securedPanel.appendChild(sessionsView);
     var addPasskey = actionButton("Add new", "", function () { sendIntent(10); });
+    addPasskey.hidden = !passkeysSupported;
     passkeysView.appendChild(addPasskey);
     passkeysView.appendChild(passkeysList);
     securedPanel.appendChild(passkeysView);
     securedPanel.appendChild(deleteConfirm);
     securedPanel.appendChild(securedActions);
 
-    allButtons.push(signUp, logIn);
+    allButtons.push(signUp, logIn, passkeyLogin);
 
     form.appendChild(brand);
     form.appendChild(profile);
@@ -362,6 +402,28 @@ mergeInto(LibraryManager.library, {
     form.appendChild(cancel);
     overlay.appendChild(form);
     document.body.appendChild(overlay);
+
+    // One bounded diagnostic per open. This is intentionally enough to diagnose
+    // real-device viewport scaling without logging credentials or account data.
+    requestAnimationFrame(function () {
+      var bounds = form.getBoundingClientRect();
+      var viewport = window.visualViewport;
+      console.info("[FGDEBUG account-layout]", JSON.stringify({
+        phone: phoneLayout,
+        inner: [window.innerWidth, window.innerHeight],
+        visual: viewport ? [viewport.width, viewport.height, viewport.scale] : null,
+        screen: window.screen ? [window.screen.width, window.screen.height] : null,
+        dpr: window.devicePixelRatio || 1,
+        form: [Math.round(bounds.left), Math.round(bounds.top), Math.round(bounds.width), Math.round(bounds.height)]
+      }));
+    });
+
+    window.addEventListener("resize", updateAccountViewport, { passive: true });
+    window.addEventListener("orientationchange", updateAccountViewport, { passive: true });
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", updateAccountViewport, { passive: true });
+      window.visualViewport.addEventListener("scroll", updateAccountViewport, { passive: true });
+    }
 
     // Unity keeps keyboard focus on the canvas, which would swallow typing.
     var canvas = document.getElementById("unity-canvas");
@@ -387,6 +449,12 @@ mergeInto(LibraryManager.library, {
       cancelPendingPasskey();
       closed = true;
       document.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("resize", updateAccountViewport);
+      window.removeEventListener("orientationchange", updateAccountViewport);
+      if (window.visualViewport) {
+        window.visualViewport.removeEventListener("resize", updateAccountViewport);
+        window.visualViewport.removeEventListener("scroll", updateAccountViewport);
+      }
       if (restoreCanvasKeyboard) { try { restoreCanvasKeyboard(); } catch (e) {} }
       overlay.classList.add("fg-account-closing");
       var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -580,11 +648,12 @@ mergeInto(LibraryManager.library, {
       // Hand the credential to the password manager before the form goes away.
       if (window.PasswordCredential && navigator.credentials && navigator.credentials.store) {
         try {
-          navigator.credentials.store(new window.PasswordCredential({
+		  var stored = navigator.credentials.store(new window.PasswordCredential({
             id: username.value,
             password: password.value,
             name: username.value
           }));
+		  if (stored && typeof stored.catch === "function") stored.catch(function () {});
         } catch (e) { /* Chromium-only; Safari and Firefox use the submit heuristic */ }
       }
 

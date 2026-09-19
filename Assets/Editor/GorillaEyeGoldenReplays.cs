@@ -359,6 +359,10 @@ public static class GorillaEyeGoldenReplays
 			foreach (Collider c in part.GetComponentsInChildren<Collider>(true))
 			{
 				if (c.GetComponent<Obstacle>() == null) continue;
+				// A capsule's AABB has lethal corners that do not exist in Unity. Until
+				// the wire format carries rounded shapes, omit it: the server may miss a
+				// client death, but it must never kill a run Unity still considers alive.
+				if (c is CapsuleCollider) continue;
 				string motion = "";
 				if (c.GetComponentInParent<SwingHammerScript>() != null) motion = "hammer";
 				else if (c.GetComponentInParent<NobiruScript>() != null) motion = "nobiru";
