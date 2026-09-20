@@ -88,26 +88,28 @@ namespace Pinbit.SlotMachine
 
 		public override void SetGrade(int grade)
 		{
-			if (chanceCount <= 0 && jackpotCount <= 0)
+			// Grade navigation is a user-requested mode change, not another spin.
+			// Refusing it while chance/jackpot state is active leaves both arrows
+			// visibly clickable but inert until the whole tab is reopened. Retire all
+			// transient spin state first, then rebuild the selected grade immediately.
+			KillPendingAutoStops();
+			for (int i = 0; state != 0; i++)
 			{
-				// Grade switching force-ends the spin below; queued auto-stop callbacks would
-				// otherwise fire afterwards, restart a spin and leave state parked non-zero,
-				// which permanently blocks Play() on auto-stop machines.
-				KillPendingAutoStops();
-				for (int i = 0; state != 0; i++)
+				DoNext();
+				if (i > 8)
 				{
-					DoNext();
-					if (i > 8)
-					{
-						break;
-					}
+					break;
 				}
-				state = 0;
-				waitUntilTime = Time.time;
-				machineGrade = grade;
-				SetPayoutCells();
-				bodyMaterialSetter.SetBodyMaterials(grade);
 			}
+			state = 0;
+			chanceCount = 0;
+			jackpotCount = 0;
+			waitUntilTime = Time.time;
+			if (effectController != null) effectController.chanceRemainingChanged.Invoke(0);
+			if (jingleAudio != null && jingleAudio.jingleSource != null) jingleAudio.jingleSource.Stop();
+			machineGrade = grade;
+			SetPayoutCells();
+			bodyMaterialSetter.SetBodyMaterials(grade);
 		}
 
 		private void SetPayoutCells()
