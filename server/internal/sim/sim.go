@@ -103,7 +103,7 @@ type bandBox struct{ minX, maxX, minY, maxY float32 }
 // poseAt resolves a band's X/Y extent at an approach distance. The second
 // result marks a MoveBlock mid-tween, whose exact phase the server cannot
 // reproduce from inputs alone.
-func poseAt(band Band, relZ, closingSpeed float32) (bandBox, bool) {
+func poseAt(band Band, relZ, closingSpeed float32, staticMoveBlocks bool) (bandBox, bool) {
 	box := bandBox{band.MinX, band.MaxX, band.MinY, band.MaxY}
 	switch band.Motion.Kind {
 	case MotionHammer:
@@ -127,7 +127,7 @@ func poseAt(band Band, relZ, closingSpeed float32) (bandBox, bool) {
 		box.maxY += lift
 		return box, false
 	case MotionMoveBlock:
-		if relZ >= 15 {
+		if staticMoveBlocks || relZ >= 15 {
 			return box, false
 		}
 		moved := bandBox{
@@ -199,7 +199,7 @@ func collides(config Config, level Level, fromZ, toZ, posX float32) (bool, bool)
 			if !overlapsZ(fromZ, toZ, hullMinZ, hullMaxZ, bandStart, bandEnd) {
 				continue
 			}
-			box, uncertain := poseAt(band, relZ, closingSpeed)
+			box, uncertain := poseAt(band, relZ, closingSpeed, level.StaticMoveBlocks)
 			for _, part := range hull {
 				if !overlapsZ(fromZ, toZ, part.MinZ, part.MaxZ, bandStart, bandEnd) {
 					continue

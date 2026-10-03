@@ -37,9 +37,20 @@ public static class GorillaEye
 	public static int BananasCollected { get; private set; }
 	public static int DiamondsCollected { get; private set; }
 
+	// Each banana's Z at collection, so the server can value its tier instead of
+	// paying a flat count. Cleared when a segment is taken.
+	private static readonly List<float> BananaPicks = new List<float>();
+
 	public static void CountBanana()
 	{
-		if (Active) BananasCollected++;
+		CountBanana(0f);
+	}
+
+	public static void CountBanana(float posZ)
+	{
+		if (!Active) return;
+		BananasCollected++;
+		BananaPicks.Add(posZ);
 	}
 
 	public static void CountDiamond()
@@ -53,6 +64,29 @@ public static class GorillaEye
 	public static int Tick => _tick;
 	public static int NextSegment => _nextSegment;
 	public static int BufferedTicks => Buffer.Count;
+
+	// Diagnostics are buffered in memory and only written to the log when the
+	// server rejects a run, so an accepted run stays silent.
+	private const int MaxDiagnostics = 64;
+	private static readonly Queue<string> Diagnostics = new Queue<string>(MaxDiagnostics);
+
+	public static void NoteDiagnostic(string message)
+	{
+		if (!Active || string.IsNullOrEmpty(message)) return;
+		if (Diagnostics.Count >= MaxDiagnostics) Diagnostics.Dequeue();
+		Diagnostics.Enqueue(message);
+	}
+
+	// Called only from the rejection path; clears the buffer either way.
+	public static void FlushDiagnostics(string reason)
+	{
+		if (Diagnostics.Count == 0) return;
+		StringBuilder builder = new StringBuilder();
+		builder.Append("FGDEBUG run.rejected reason=").Append(reason).Append(" run=").Append(RunId);
+		foreach (string entry in Diagnostics) builder.Append("\n  ").Append(entry);
+		Diagnostics.Clear();
+		UnityEngine.Debug.LogWarning(builder.ToString());
+	}
 
 	// Begin records a server-issued challenge. Without one the recorder stays idle
 	// and the client falls back to unvalidated local play.
@@ -70,6 +104,8 @@ public static class GorillaEye
 		_rewardRandom = null;
 		BananasCollected = 0;
 		DiamondsCollected = 0;
+		BananaPicks.Clear();
+		Diagnostics.Clear();
 		Active = true;
 	}
 
@@ -79,9 +115,19 @@ public static class GorillaEye
 		RunId = null;
 		Buffer.Clear();
 		StateBuffer.Clear();
+		BananaPicks.Clear();
 		_tick = 0;
 		_nextSegment = 0;
 		_rewardRandom = null;
+	}
+
+	// TakeBananaPicks reports pickups recorded since the last segment cut and
+	// clears them. Serialized in the segment body, not in the state JSON.
+	public static float[] TakeBananaPicks()
+	{
+		float[] picks = BananaPicks.ToArray();
+		BananaPicks.Clear();
+		return picks;
 	}
 
 	// Quantize maps the lane axis to the int8 wire range used by the server.
@@ -133,6 +179,9 @@ public static class GorillaEye
 		int take = Buffer.Count < SegmentTicks ? Buffer.Count : SegmentTicks;
 		encoded = Encode(Buffer, take);
 		state = StateBuffer[take - 1];
+		// The server replays exactly `take` ticks, so a reported tick beyond that is drift.
+		NoteDiagnostic(string.Format("segment.cut index={0} take={1} stateTick={2} runTick={3} overhang={4}",
+			index, take, state.Tick, _tick, _tick - state.Tick));
 		_lastSubmittedState = state;
 		Buffer.RemoveRange(0, take);
 		StateBuffer.RemoveRange(0, take);

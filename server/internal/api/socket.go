@@ -536,6 +536,8 @@ var socketRoutes = map[string]socketRoute{
 	"skins.upgrade":          {http.MethodPost, "/v2/skins/upgrade", true},
 	"gatcha.draw":            {http.MethodPost, "/v2/gatcha/draw", true},
 	"slot.spin":              {http.MethodPost, "/v2/slot/spin", true},
+	"slot.chest":             {http.MethodPost, "/v2/slot/chest", true},
+	"wallet.banana_value":    {http.MethodPost, "/v2/wallet/banana-value", true},
 	"stats.endless":          {http.MethodPost, "/v2/socket/stats/endless", true},
 	"stats.slot":             {http.MethodPost, "/v2/socket/stats/slot", true},
 	"run.bananas":            {http.MethodPost, "/v2/runs/bananas", true},

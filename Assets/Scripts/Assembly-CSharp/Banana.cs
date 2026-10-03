@@ -37,7 +37,7 @@ public class Banana : StageObject
 		InfiniCoin coin = GetCoinPower();
 		PlayerController.OfThisScene.ChargeInvincibleEnergy(1f);
 		Inventory.Gold.Earn(coin);
-		GorillaEye.CountBanana();
+		GorillaEye.CountBanana(transform.position.z);
 		BananaRushValue.CountPickup();
 		EffectManager.ShowGetCoinEffect(transform.position, string.Format("+{0}G", coin));
 		MMVibrationManager.Haptic(HapticTypes.MediumImpact);

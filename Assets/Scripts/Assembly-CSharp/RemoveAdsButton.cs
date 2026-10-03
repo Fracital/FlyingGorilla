@@ -5,10 +5,8 @@ public class RemoveAdsButton : MonoBehaviour
 {
 	private void OnEnable()
 	{
-		if (RemoveAds.IsHaving())
-		{
-			GetComponent<Button>().interactable = false;
-		}
+		// The remove-ads IAP is retired; the button stays in the scene but never shows.
+		gameObject.SetActive(false);
 	}
 
 	public void PurchaseRemoveAds()

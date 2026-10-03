@@ -40,6 +40,10 @@ type Segment struct {
 	Inputs      []sim.QuantizedInput
 	ClientState sim.State
 	Final       bool
+	// BananaPicks is each banana's Z at collection, used to value tiers. The
+	// movement replay and the bounded pickup count already constrain these, so a
+	// client can only inflate a tier by reaching the Z it claims.
+	BananaPicks []float32
 }
 
 // Verdict is the outcome of validating one segment.
@@ -49,6 +53,9 @@ type Verdict struct {
 	ServerState sim.State
 	NextSegment int
 	Settled     bool
+	// BananaCoefGain is this segment's summed tier coefficient, validated against
+	// the banana count delta. Zero when the segment is rejected.
+	BananaCoefGain float32
 }
 
 // Validator replays segments against the server's own simulation.
@@ -109,6 +116,28 @@ func (validator Validator) Validate(run Run, level sim.Level, state sim.State, s
 	if bananaGain < 0 || diamondGain < 0 || totalPickups > state.Tick+len(segment.Inputs) {
 		return reject(ReasonRewardMismatch, serverState)
 	}
+	// Value each claimed banana from its pickup Z. The pickup count is already
+	// bounded against validated ticks above, so this only prices what the count
+	// allows; a banana slipping across a segment cut must not fail an honest run.
+	coefGain := float32(bananaGain)
+	if len(segment.BananaPicks) > 0 {
+		// A pickup cannot claim a tier past where the run has been: during the segment
+		// the player is somewhere between its start and end positions, and the collider
+		// nose reaches a little further. Clamping to that reach, not the goal, stops a
+		// client pricing pickup tiers it never travelled to.
+		maxZ := serverState.PosZ
+		if state.PosZ > maxZ {
+			maxZ = state.PosZ
+		}
+		maxZ += validator.Config.PlayerMaxZ + validator.Tolerance
+		// Fewer picks than the count pays the base tier for the unpriced ones;
+		// more picks than the count are capped, since only bananaGain can pay.
+		picks := segment.BananaPicks
+		if len(picks) > bananaGain {
+			picks = picks[:bananaGain]
+		}
+		coefGain = sim.SumBananaCoefs(picks, maxZ) + float32(bananaGain-len(picks))
+	}
 	serverState.Bananas = segment.ClientState.Bananas
 	serverState.Diamonds = segment.ClientState.Diamonds
 	if len(segment.Inputs) == 0 && !segment.ClientState.Alive {
@@ -146,10 +175,11 @@ func (validator Validator) Validate(run Run, level sim.Level, state sim.State, s
 	if serverState.Alive && !segment.ClientState.Alive {
 		serverState.Alive = false
 		return Verdict{
-			Accepted:    true,
-			ServerState: serverState,
-			NextSegment: segment.Index + 1,
-			Settled:     true,
+			Accepted:       true,
+			ServerState:    serverState,
+			NextSegment:    segment.Index + 1,
+			Settled:        true,
+			BananaCoefGain: coefGain,
 		}
 	}
 	// Both collision hulls detected a terminal death. Their exact contact tick and
@@ -157,10 +187,11 @@ func (validator Validator) Validate(run Run, level sim.Level, state sim.State, s
 	// claiming a later death cannot advance progression, so settle the server loss.
 	if !serverState.Alive && !segment.ClientState.Alive && segment.Final {
 		return Verdict{
-			Accepted:    true,
-			ServerState: serverState,
-			NextSegment: segment.Index + 1,
-			Settled:     true,
+			Accepted:       true,
+			ServerState:    serverState,
+			NextSegment:    segment.Index + 1,
+			Settled:        true,
+			BananaCoefGain: coefGain,
 		}
 	}
 	// Unity and Go can land on opposite sides of the goal by a few float32
@@ -179,10 +210,11 @@ func (validator Validator) Validate(run Run, level sim.Level, state sim.State, s
 	}
 
 	return Verdict{
-		Accepted:    true,
-		ServerState: serverState,
-		NextSegment: segment.Index + 1,
-		Settled:     serverState.Cleared || !serverState.Alive,
+		Accepted:       true,
+		ServerState:    serverState,
+		NextSegment:    segment.Index + 1,
+		Settled:        serverState.Cleared || !serverState.Alive,
+		BananaCoefGain: coefGain,
 	}
 }
 

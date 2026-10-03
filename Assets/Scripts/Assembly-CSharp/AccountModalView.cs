@@ -27,6 +27,10 @@ public class AccountModalView : MonoBehaviour
 
 	public static AccountModalView Instance { get; private set; }
 
+	// Design size of the card; scaled down when the canvas is narrower than this.
+	private static readonly Vector2 CardSize = new Vector2(440f, 430f);
+	private const float CardMargin = 16f;
+
 	private PopupView _view;
 	private GameObject _usernameRow;
 	private GameObject _passwordRow;
@@ -45,6 +49,8 @@ public class AccountModalView : MonoBehaviour
 	private readonly List<Button> _sessionButtons = new List<Button>();
 	private readonly List<GameObject> _sessionRows = new List<GameObject>();
 	private RankedApi.AccountSession[] _sessions;
+	private RectTransform _card;
+	private Vector2 _lastCanvasSize;
 	private State _state;
 	private Panel _panel;
 	private string _error;
@@ -114,7 +120,9 @@ public class AccountModalView : MonoBehaviour
 		{
 			return;
 		}
-		container.sizeDelta = new Vector2(440f, 430f);
+		_card = container;
+		container.sizeDelta = CardSize;
+		FitCardToCanvas();
 
 		RectTransform buttons = buttonGroup as RectTransform;
 		if (buttons != null)
@@ -163,6 +171,32 @@ public class AccountModalView : MonoBehaviour
 				rect.sizeDelta = new Vector2(-40f, 64f);
 			rect.anchoredPosition = new Vector2(0f, -84f);
 		}
+	}
+
+	// The canvas scales by height against an 800x600 reference, so a portrait
+	// phone leaves far less width than the card's design size.
+	private void FitCardToCanvas()
+	{
+		if (_card == null)
+		{
+			return;
+		}
+		Canvas canvas = _card.GetComponentInParent<Canvas>();
+		RectTransform canvasRect = canvas != null ? canvas.rootCanvas.transform as RectTransform : null;
+		if (canvasRect == null)
+		{
+			return;
+		}
+		Vector2 available = canvasRect.rect.size - new Vector2(CardMargin * 2f, CardMargin * 2f);
+		if (available.x <= 0f || available.y <= 0f)
+		{
+			return;
+		}
+		_lastCanvasSize = canvasRect.rect.size;
+		_card.sizeDelta = CardSize;
+		float scale = Mathf.Min(1f, available.x / CardSize.x, available.y / CardSize.y);
+		_card.localScale = new Vector3(scale, scale, 1f);
+		_card.anchoredPosition = Vector2.zero;
 	}
 
 	private static void PlaceRow(GameObject row, float bottomOffset)
@@ -994,6 +1028,15 @@ public class AccountModalView : MonoBehaviour
 
 	private void Update()
 	{
+		if (_card != null)
+		{
+			Canvas canvas = _card.GetComponentInParent<Canvas>();
+			RectTransform canvasRect = canvas != null ? canvas.rootCanvas.transform as RectTransform : null;
+			if (canvasRect != null && canvasRect.rect.size != _lastCanvasSize)
+			{
+				FitCardToCanvas();
+			}
+		}
 		if (Input.GetKeyDown(KeyCode.Escape))
 		{
 			Dismiss();

@@ -54,6 +54,21 @@ type SpinReply struct {
 	Wallet           economy.Wallet `json:"wallet"`
 }
 
+// ChestRequest claims one casino chest. Rarity is the tier the client spawned;
+// the payout itself is drawn server side.
+type ChestRequest struct {
+	Rarity         int    `json:"rarity"`
+	IdempotencyKey string `json:"idempotency_key"`
+}
+
+type ChestReply struct {
+	Rarity     int            `json:"rarity"`
+	PayoutType string         `json:"payout_type,omitempty"`
+	Payout     *economy.Value `json:"payout,omitempty"`
+	Jackpot    bool           `json:"jackpot"`
+	Wallet     economy.Wallet `json:"wallet"`
+}
+
 type Store struct{ pool *pgxpool.Pool }
 
 func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
@@ -129,6 +144,99 @@ func outcome(reels []int) (winCount, symbolIndex int) {
 		return 2, reels[1]
 	}
 	return 0, -1
+}
+
+func rollInt(bound int64) (int64, error) {
+	value, err := rand.Int(rand.Reader, big.NewInt(bound))
+	if err != nil {
+		return 0, fmt.Errorf("slot: random draw: %w", err)
+	}
+	return value.Int64(), nil
+}
+
+// ClaimChest credits one casino chest reward, drawing the payout server side so
+// a replayed or edited client cannot choose its own amount. The reward scales
+// off the stored banana value, mirroring SlotChest.RewardAdCompleted.
+func (s *Store) ClaimChest(ctx context.Context, accountID string, request ChestRequest, wallet *economy.Store) (ChestReply, error) {
+	if request.Rarity < 0 || request.Rarity > 2 || !validKey(request.IdempotencyKey) || wallet == nil {
+		return ChestReply{}, ErrInvalidRequest
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ChestReply{}, fmt.Errorf("slot: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	hash := sha256.Sum256([]byte(request.IdempotencyKey))
+
+	var stored []byte
+	err = tx.QueryRow(ctx, `SELECT response FROM idempotency_receipts
+		WHERE account_id = $1 AND scope = 'slot/chest' AND key_hash = $2`, accountID, hash[:]).Scan(&stored)
+	if err == nil {
+		var receipt struct {
+			Rarity int        `json:"rarity"`
+			Reply  ChestReply `json:"reply"`
+		}
+		if err := json.Unmarshal(stored, &receipt); err != nil {
+			return ChestReply{}, fmt.Errorf("slot: decode chest receipt: %w", err)
+		}
+		if receipt.Rarity != request.Rarity {
+			return ChestReply{}, ErrIdempotencyConflict
+		}
+		return receipt.Reply, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return ChestReply{}, fmt.Errorf("slot: read chest receipt: %w", err)
+	}
+
+	current, err := economy.WalletWithin(ctx, tx, accountID)
+	if err != nil {
+		return ChestReply{}, err
+	}
+
+	count, err := rollInt(5)
+	if err != nil {
+		return ChestReply{}, err
+	}
+	multiple := float64(request.Rarity*5+1) + float64(count)
+	payout := scale(current.Banana, multiple)
+
+	reply := ChestReply{Rarity: request.Rarity, Wallet: current}
+
+	// v3.10 odds: rarity^2 * 0.1 for a jackpot, otherwise 70% diamond / 30% gold.
+	jackpotRoll, err := rollInt(1000)
+	if err != nil {
+		return ChestReply{}, err
+	}
+	jackpotChance := int64(float64(request.Rarity*request.Rarity) * 0.1 * 1000)
+	if jackpotRoll < jackpotChance {
+		reply.Jackpot = true
+	} else if payout.Base > 0 {
+		currencyRoll, err := rollInt(10)
+		if err != nil {
+			return ChestReply{}, err
+		}
+		currency := "gold"
+		if currencyRoll >= 3 {
+			currency = "diamond"
+		}
+		updated, err := economy.CreditWithin(ctx, tx, accountID, currency, payout)
+		if err != nil {
+			return ChestReply{}, err
+		}
+		reply.PayoutType = currency
+		reply.Payout = &payout
+		reply.Wallet = updated
+	}
+
+	receipt, _ := json.Marshal(map[string]any{"rarity": request.Rarity, "reply": reply})
+	if _, err := tx.Exec(ctx, `INSERT INTO idempotency_receipts (account_id, scope, key_hash, response)
+		VALUES ($1, 'slot/chest', $2, $3)`, accountID, hash[:], receipt); err != nil {
+		return ChestReply{}, fmt.Errorf("slot: write chest receipt: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return ChestReply{}, fmt.Errorf("slot: commit: %w", err)
+	}
+	return reply, nil
 }
 
 func (s *Store) Spin(ctx context.Context, accountID string, request SpinRequest, wallet *economy.Store) (SpinReply, error) {

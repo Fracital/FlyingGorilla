@@ -32,6 +32,9 @@ type RunState struct {
 	Score             float64 `json:"score"`
 	Bananas           int     `json:"bananas"`
 	Diamonds          int     `json:"diamonds"`
+	// BananaCoefSum accumulates each validated pickup's tier coefficient so the
+	// settlement can pay bananas at their per-tier value, not a flat count.
+	BananaCoefSum     float64 `json:"banana_coef_sum"`
 	Immunities        int     `json:"immunities"`
 	ImmunityUntilTick int     `json:"immunity_until_tick"`
 	Alive             bool    `json:"alive"`

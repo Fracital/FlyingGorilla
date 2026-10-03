@@ -280,6 +280,7 @@ func (service *AuthService) handles(path string) bool {
 	return path == "/v2/accounts/anonymous" ||
 		path == "/v2/me" ||
 		path == "/v2/wallet" ||
+		path == "/v2/wallet/banana-value" ||
 		path == "/v2/wallet/consume" ||
 		path == "/v2/skins" ||
 		path == "/v2/skins/select" ||
@@ -287,6 +288,7 @@ func (service *AuthService) handles(path string) bool {
 		path == "/v2/skins/upgrade" ||
 		path == "/v2/gatcha/draw" ||
 		path == "/v2/slot/spin" ||
+		path == "/v2/slot/chest" ||
 		path == "/v2/runs/bananas" ||
 		path == "/v2/socket/stats/endless" ||
 		path == "/v2/socket/stats/slot" ||
@@ -1058,6 +1060,63 @@ func (service *AuthService) serve(writer http.ResponseWriter, request *http.Requ
 			return
 		}
 		writeJSON(writer, 200, reply)
+
+	// The casino chest pays out from the server's own draw so the reward persists.
+	case "/v2/slot/chest":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		if service.Slot == nil || service.Economy == nil {
+			writeError(writer, fault(503, "slot_unavailable", "Slot service is unavailable"))
+			return
+		}
+		var body slot.ChestRequest
+		if err := decode(writer, request, &body, "rarity", "idempotency_key"); err != nil {
+			writeError(writer, err)
+			return
+		}
+		reply, err := service.Slot.ClaimChest(ctx, principal.AccountID, body, service.Economy)
+		if err != nil {
+			writeError(writer, slotFault(err))
+			return
+		}
+		writeJSON(writer, 200, reply)
+
+	// A lottery CoinValue prize grows the server-owned banana multiplier.
+	case "/v2/wallet/banana-value":
+		if request.Method != http.MethodPost {
+			methodError(writer, "POST")
+			return
+		}
+		principal, err := service.principal(request)
+		if err != nil {
+			writeError(writer, err)
+			return
+		}
+		if service.Economy == nil {
+			writeError(writer, fault(503, "wallet_unavailable", "Wallet service is unavailable"))
+			return
+		}
+		var body struct {
+			Value          economy.Value `json:"value"`
+			IdempotencyKey string        `json:"idempotency_key"`
+		}
+		if err := decode(writer, request, &body, "value", "idempotency_key"); err != nil {
+			writeError(writer, err)
+			return
+		}
+		wallet, err := service.Economy.ClaimBananaValue(ctx, principal.AccountID, body.Value, body.IdempotencyKey)
+		if err != nil {
+			writeError(writer, economyFault(err))
+			return
+		}
+		writeJSON(writer, 200, map[string]any{"accepted": true, "wallet": wallet})
 
 	case "/v2/inventory/consume":
 		if request.Method != http.MethodPost {

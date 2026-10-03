@@ -141,6 +141,9 @@ type Reward struct {
 	Score    int
 	Bananas  int
 	Diamonds int
+	// BananaCoefSum is the run's summed per-pickup tier coefficient. The payout
+	// multiplies this by the account's banana value, matching the client.
+	BananaCoefSum float64
 }
 
 // Settle closes a run and, when it cleared, applies its reward in the same
@@ -178,9 +181,9 @@ func (s *Store) Settle(ctx context.Context, runID, state, reason string, reward 
 			}
 		}
 		// Bananas pay out at the account's banana value so a settled run keeps what
-		// the client showed the player, instead of one flat gold per pickup.
-		if reward.Bananas > 0 {
-			if _, err = economy.CreditBananaPickupsWithin(ctx, tx, accountID, reward.Bananas); err != nil {
+		// the client showed the player, tier coefficients included.
+		if reward.BananaCoefSum > 0 {
+			if _, err = economy.CreditBananaPickupsWithin(ctx, tx, accountID, reward.BananaCoefSum); err != nil {
 				return fmt.Errorf("runs: apply banana reward: %w", err)
 			}
 		}

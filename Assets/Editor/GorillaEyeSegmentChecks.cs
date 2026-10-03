@@ -23,6 +23,7 @@ public static class GorillaEyeSegmentChecks
 		public string Inputs;
 		public SerializedState State;
 		public bool Final;
+		public string BananaPicks;
 	}
 
 	private static void Check(bool condition, string message)
@@ -33,7 +34,7 @@ public static class GorillaEyeSegmentChecks
 	public static int RunSegmentChecks()
 	{
 		GorillaEye.Begin("segment-check", 1UL, 60, 300);
-		Action<string, int, string, string, bool> previousSubmitter = GorillaEyeRecorder.Submitter;
+			Action<string, int, string, string, bool, string> previousSubmitter = GorillaEyeRecorder.Submitter;
 		GameObject recorderHost = null;
 		try
 		{
@@ -75,12 +76,13 @@ public static class GorillaEyeSegmentChecks
 
 			GorillaEye.Abandon();
 			var submissions = new List<Submission>();
-			GorillaEyeRecorder.Submitter = (runId, index, inputs, stateJson, final) => submissions.Add(new Submission
+			GorillaEyeRecorder.Submitter = (runId, index, inputs, stateJson, final, picks) => submissions.Add(new Submission
 			{
 				Index = index,
 				Inputs = inputs,
 				State = JsonUtility.FromJson<SerializedState>(stateJson),
 				Final = final,
+				BananaPicks = picks,
 			});
 			recorderHost = new GameObject("GorillaEyeSegmentChecks");
 			GorillaEyeRecorder recorder = recorderHost.AddComponent<GorillaEyeRecorder>();

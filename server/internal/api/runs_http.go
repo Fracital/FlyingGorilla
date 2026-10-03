@@ -97,6 +97,15 @@ func applySimState(state rediscache.RunState, next sim.State) rediscache.RunStat
 	return state
 }
 
+// applySegment folds a validated segment into the cached run state, advancing
+// the simulation and accumulating the tier coefficient for settlement.
+func applySegment(state rediscache.RunState, verdict gorillaeye.Verdict) rediscache.RunState {
+	next := applySimState(state, verdict.ServerState)
+	next.NextSegment = verdict.NextSegment
+	next.BananaCoefSum += float64(verdict.BananaCoefGain)
+	return next
+}
+
 func runFault(err error) error {
 	switch {
 	case errors.Is(err, runs.ErrNotFound):
@@ -260,8 +269,11 @@ func (service *RunService) segment(writer http.ResponseWriter, request *http.Req
 		Inputs      string    `json:"inputs"`
 		ClientState sim.State `json:"client_state"`
 		Final       bool      `json:"final"`
+		// BananaPicks carries each collected banana's Z so the server can value
+		// its tier. Older clients omit it and pay the base coefficient.
+		BananaPicks []float32 `json:"banana_picks"`
 	}
-	if err := decodeLimited(writer, request, segmentBodyLimit, &body, "index", "inputs", "client_state", "final?"); err != nil {
+	if err := decodeLimited(writer, request, segmentBodyLimit, &body, "index", "inputs", "client_state", "final?", "banana_picks?"); err != nil {
 		writeError(writer, err)
 		return
 	}
@@ -287,7 +299,7 @@ func (service *RunService) segment(writer http.ResponseWriter, request *http.Req
 		return
 	}
 
-	bodyHash := rediscache.SegmentBodyHash(canonicalSegment(body.Index, body.Inputs, body.Final, body.ClientState))
+	bodyHash := rediscache.SegmentBodyHash(canonicalSegment(body.Index, body.Inputs, body.Final, body.ClientState, body.BananaPicks))
 	if existing, found, err := service.Cache.LoadSegmentReceipt(ctx, runID, body.Index); err != nil {
 		writeError(writer, err)
 		return
@@ -353,6 +365,7 @@ func (service *RunService) segment(writer http.ResponseWriter, request *http.Req
 		Inputs:      inputs,
 		ClientState: body.ClientState,
 		Final:       body.Final,
+		BananaPicks: body.BananaPicks,
 	}, runAge, now)
 
 	log.Printf("FGDEBUG run.segment account=%s run=%s level=%d index=%d final=%v ticks=%d accepted=%v reason=%q settled=%v "+
@@ -379,6 +392,34 @@ func (service *RunService) segment(writer http.ResponseWriter, request *http.Req
 			"config_hash":   hex.EncodeToString(record.LevelConfigHash),
 		})
 		log.Printf("FGREPLAY %s", diagnostic)
+
+		// Diagnostic only: re-replay holding MoveBlock bands unmoved, to tell a real
+		// collision apart from a block the client never saw slide.
+		staticLevel := level
+		staticLevel.StaticMoveBlocks = true
+		staticVerdict := validator.Validate(gorillaeye.Run{
+			RunID:        state.RunID,
+			AccountID:    state.AccountID,
+			Mode:         state.Mode,
+			Level:        state.Level,
+			Seed:         state.Seed,
+			TickRate:     state.TickRate,
+			SegmentTicks: state.SegmentTicks,
+			MaxTicks:     state.MaxTicks,
+			MaxSegments:  state.MaxSegments,
+			ExpiresAt:    record.ExpiresAt,
+		}, staticLevel, runStateToSim(state), gorillaeye.Segment{
+			Index:       body.Index,
+			Inputs:      inputs,
+			ClientState: body.ClientState,
+			Final:       body.Final,
+		}, runAge, now)
+		log.Printf("FGCOUNTERFACTUAL run=%s index=%d live(accepted=%v reason=%q tick=%d) "+
+			"staticMoveBlocks(accepted=%v reason=%q tick=%d) clientTick=%d inputs=%d tickGap=%d",
+			runID, body.Index, verdict.Accepted, verdict.Reason, verdict.ServerState.Tick,
+			staticVerdict.Accepted, staticVerdict.Reason, staticVerdict.ServerState.Tick,
+			body.ClientState.Tick, len(inputs),
+			body.ClientState.Tick-(state.Tick+len(inputs)))
 	}
 
 	response := map[string]any{
@@ -402,12 +443,14 @@ func (service *RunService) segment(writer http.ResponseWriter, request *http.Req
 		if !verdict.ServerState.Cleared {
 			settleState = "abandoned"
 		}
+		coefSum := state.BananaCoefSum + float64(verdict.BananaCoefGain)
 		if err := service.Runs.Settle(ctx, runID, settleState, "", runs.Reward{
-			Cleared:  reward.Cleared,
-			Level:    reward.Level,
-			Score:    reward.Score,
-			Bananas:  reward.Bananas,
-			Diamonds: reward.Diamonds,
+			Cleared:       reward.Cleared,
+			Level:         reward.Level,
+			Score:         reward.Score,
+			Bananas:       reward.Bananas,
+			Diamonds:      reward.Diamonds,
+			BananaCoefSum: coefSum,
 		}); err != nil {
 			writeError(writer, runFault(err))
 			return
@@ -440,8 +483,7 @@ func (service *RunService) segment(writer http.ResponseWriter, request *http.Req
 		}
 
 	default:
-		next := applySimState(state, verdict.ServerState)
-		next.NextSegment = verdict.NextSegment
+		next := applySegment(state, verdict)
 		next.LastSegmentAtUnix = now.Unix()
 		if err := service.Cache.AdvanceRunState(ctx, state.NextSegment, next, time.Until(record.ExpiresAt)); err != nil {
 			writeError(writer, runFault(err))
@@ -469,7 +511,7 @@ func (service *RunService) segment(writer http.ResponseWriter, request *http.Req
 
 // canonicalSegment is the identity of a submission, so a retry hashes the same
 // way regardless of JSON key order or whitespace.
-func canonicalSegment(index int, inputs string, final bool, clientState sim.State) []byte {
-	encoded, _ := json.Marshal([]any{index, inputs, final, clientState})
+func canonicalSegment(index int, inputs string, final bool, clientState sim.State, bananaPicks []float32) []byte {
+	encoded, _ := json.Marshal([]any{index, inputs, final, clientState, bananaPicks})
 	return encoded
 }

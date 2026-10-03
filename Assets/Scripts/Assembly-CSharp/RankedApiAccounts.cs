@@ -15,6 +15,7 @@ public sealed partial class RankedApi
 		public string inputs;
 		public string client_state;
 		public bool final;
+		public string banana_picks;
 	}
 
 	[Serializable] private sealed class AnonymousRequest { public string device_key; }
@@ -581,6 +582,39 @@ public sealed partial class RankedApi
 		Enqueue(SubmitEndlessScoreJob(score, callback), callback);
 	}
 
+	// The casino chest pays out from the server's draw, so the reward survives a
+	// wallet refresh; a pending claim is replayed after a reconnect.
+	public void ClaimSlotChest(int rarity, Action<SlotChestResponse, string> callback)
+	{
+		Enqueue(ClaimSlotChestJob(rarity, callback), failure => callback(null, failure));
+	}
+
+	private IEnumerator ClaimSlotChestJob(int rarity, Action<SlotChestResponse, string> callback)
+	{
+		yield return EnsureAccountJob();
+		if (error != null) { callback(null, error); yield break; }
+		if (rarity < 0 || rarity > 2) { callback(null, "Invalid chest rarity"); yield break; }
+		if (saved.pending_slot_chest != null) rarity = saved.pending_slot_chest.rarity;
+		else
+		{
+			saved.pending_slot_chest = new SlotChestRequest { rarity = rarity, idempotency_key = Secret() };
+			Save();
+		}
+		string payload = null;
+		yield return AccountRequest("POST", "/slot/chest", saved.pending_slot_chest, true, text => payload = text);
+		SlotChestResponse reply = null;
+		try { reply = JsonUtility.FromJson<SlotChestResponse>(payload); }
+		catch (Exception) { reply = null; }
+		if (error == null && reply?.wallet == null) error = "Invalid chest response";
+		if (error == null || (reply?.error != null && (status == 400 || status == 403 || status == 404 || status == 409 || status == 410)))
+		{
+			saved.pending_slot_chest = null;
+			Save();
+		}
+		if (error == null) ApplyWallet(reply.wallet);
+		callback(error == null ? reply : null, error);
+	}
+
 	private IEnumerator SubmitEndlessScoreJob(int score, Action<string> callback)
 	{
 		yield return EnsureAccountJob();
@@ -630,6 +664,49 @@ public sealed partial class RankedApi
 			if (error == null || definitive)
 			{
 				saved.pending_bananas = null;
+				Save();
+			}
+			if (error == null)
+			{
+				Response reply = ParseResponse(payload);
+				if (reply?.wallet != null)
+				{
+					ApplyWallet(reply.wallet);
+					NotifyAccountChanged();
+				}
+			}
+		}
+		callback?.Invoke(error);
+	}
+
+	// A lottery CoinValue prize grows the server-owned banana multiplier; without
+	// this commit the next wallet snapshot clamps the display back down.
+	public void ClaimBananaValue(GR_InfiniCoin.InfiniCoin amount, Action<string> callback)
+	{
+		if (amount == null || amount.baseValue <= 0) { callback?.Invoke(null); return; }
+		if (saved.pending_banana_value == null)
+		{
+			saved.pending_banana_value = new BananaValueClaimRequest
+			{
+				value = new WalletValue { @base = amount.baseValue, k_power = amount.kPower },
+				idempotency_key = Secret()
+			};
+			Save();
+		}
+		Enqueue(ClaimBananaValueJob(callback), callback);
+	}
+
+	private IEnumerator ClaimBananaValueJob(Action<string> callback)
+	{
+		yield return EnsureAccountJob();
+		if (error == null && saved.pending_banana_value != null)
+		{
+			string payload = null;
+			yield return AccountRequest("POST", "/wallet/banana-value", saved.pending_banana_value, true, text => payload = text);
+			bool definitive = status == 400 || status == 403 || status == 404 || status == 409 || status == 410;
+			if (error == null || definitive)
+			{
+				saved.pending_banana_value = null;
 				Save();
 			}
 			if (error == null)
@@ -1108,7 +1185,7 @@ public sealed partial class RankedApi
 
 	// QueueSegment persists the trace before sending, so a lost reply or a closed
 	// tab does not discard play the server has not yet seen.
-	public void QueueSegment(string runId, int index, string inputs, string clientState, bool final)
+	public void QueueSegment(string runId, int index, string inputs, string clientState, bool final, string bananaPicks)
 	{
 		if (string.IsNullOrEmpty(runId) || (!final && string.IsNullOrEmpty(inputs))) return;
 		if (final)
@@ -1129,7 +1206,8 @@ public sealed partial class RankedApi
 			index = index,
 			inputs = inputs,
 			client_state = clientState,
-			final = final
+			final = final,
+			banana_picks = string.IsNullOrEmpty(bananaPicks) ? "[]" : bananaPicks
 		});
 		Save();
 		Enqueue(FlushSegmentsJob(null), null);
@@ -1145,7 +1223,8 @@ public sealed partial class RankedApi
 			string body = "{\"index\":" + segment.index +
 				",\"inputs\":\"" + segment.inputs + "\"" +
 				",\"client_state\":" + segment.client_state +
-				",\"final\":" + (segment.final ? "true" : "false") + "}";
+				",\"final\":" + (segment.final ? "true" : "false") +
+				",\"banana_picks\":" + (string.IsNullOrEmpty(segment.banana_picks) ? "[]" : segment.banana_picks) + "}";
 			string payload = null;
 			yield return AccountRequest("POST", "/runs/" + segment.run_id + "/segments", body, true, text => payload = text);
 
@@ -1221,6 +1300,7 @@ public sealed partial class RankedApi
 		// The run already counted; a late duplicate submission is not a player-facing failure.
 		if (reason == "run_settled") return;
 		if (GorillaEyeRecorder.Instance != null) GorillaEyeRecorder.Instance.OnRejected(reason);
+		GorillaEye.FlushDiagnostics(reason);
 		// A rejected run is silently discarded otherwise, so a cleared level just
 		// never counts and the player has no idea why.
 		Debug.LogWarning("GorillaEye run rejected: " + reason);

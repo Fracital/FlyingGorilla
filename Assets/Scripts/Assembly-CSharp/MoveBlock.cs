@@ -17,6 +17,8 @@ public class MoveBlock : MonoBehaviour
 	{
 		if (GameController.CurrentState != MainState.InGame)
 		{
+			GorillaEye.NoteDiagnostic(string.Format("moveblock.disabled z={0:F3} state={1}",
+				transform.position.z, GameController.CurrentState));
 			enabled = false;
 			return;
 		}
@@ -37,5 +39,8 @@ public class MoveBlock : MonoBehaviour
 		}
 		_blockRb.DOMove(block.up * 2f + transform.position, 0.2f);
 		_isMoved = true;
+		GorillaEye.NoteDiagnostic(string.Format("moveblock.moved tick={0} blockZ={1:F3} playerZ={2:F3} fromX={3:F3} toX={4:F3}",
+			GorillaEye.Tick, transform.position.z, player.transform.position.z,
+			block.position.x, (block.up * 2f + transform.position).x));
 	}
 }

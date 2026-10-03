@@ -41,6 +41,20 @@ func testLevel(config sim.Config) sim.Level {
 	}
 }
 
+// longLevel spans every banana tier so tier-valued pickups are within reach.
+func longLevel(config sim.Config) sim.Level {
+	level := testLevel(config)
+	level.GoalZ = 10000000
+	return level
+}
+
+// fastLevel travels far enough in one segment to cross banana tiers.
+func fastLevel(config sim.Config) sim.Level {
+	level := longLevel(config)
+	level.StartSpeed = 50
+	return level
+}
+
 func testRun() Run {
 	return Run{
 		RunID:        "run-1",
@@ -194,6 +208,102 @@ func TestValidateAcceptsHonestSegment(t *testing.T) {
 	}
 	if verdict.NextSegment != 1 {
 		t.Fatalf("next segment %d", verdict.NextSegment)
+	}
+}
+
+func TestValidateSumsBananaTiers(t *testing.T) {
+	validator := testValidator()
+	run := testRun()
+	level := fastLevel(validator.Config)
+	state := sim.NewState(validator.Config, level)
+
+	inputs := humanInputs(300)
+	expected := sim.Advance(validator.Config, level, state, inputs)
+	expected.Bananas = 2
+	// At speed 50 a segment spans past 1000, so the two pickups price differently.
+	segment := Segment{Index: 0, Inputs: inputs, ClientState: expected, BananaPicks: []float32{500, 1100}}
+
+	verdict := validator.Validate(run, level, state, segment, segmentDuration(run, 300), time.Now())
+	if !verdict.Accepted {
+		t.Fatalf("tiered segment rejected: %s", verdict.Reason)
+	}
+	maxZ := expected.PosZ + validator.Config.PlayerMaxZ + validator.Tolerance
+	want := sim.BananaCoefAt(min32(500, maxZ)) + sim.BananaCoefAt(min32(1100, maxZ))
+	if verdict.BananaCoefGain != want {
+		t.Fatalf("coef gain %v, want %v", verdict.BananaCoefGain, want)
+	}
+}
+
+func min32(a, b float32) float32 {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func TestValidateClampsPickBeyondReach(t *testing.T) {
+	validator := testValidator()
+	run := testRun()
+	level := longLevel(validator.Config)
+	state := sim.NewState(validator.Config, level)
+
+	inputs := humanInputs(300)
+	expected := sim.Advance(validator.Config, level, state, inputs)
+	expected.Bananas = 1
+	// A pickup far ahead of where the run has been cannot keep a high tier; it is
+	// priced at the farthest tier the run actually reached.
+	segment := Segment{Index: 0, Inputs: inputs, ClientState: expected, BananaPicks: []float32{99999999}}
+
+	verdict := validator.Validate(run, level, state, segment, segmentDuration(run, 300), time.Now())
+	if !verdict.Accepted {
+		t.Fatalf("clamped pickup rejected: %s", verdict.Reason)
+	}
+	maxZ := expected.PosZ + validator.Config.PlayerMaxZ + validator.Tolerance
+	want := sim.BananaCoefAt(maxZ)
+	if verdict.BananaCoefGain != want {
+		t.Fatalf("coef gain %v, want clamped %v (maxZ %v)", verdict.BananaCoefGain, want, maxZ)
+	}
+}
+
+func TestValidateCapsExtraPicks(t *testing.T) {
+	validator := testValidator()
+	run := testRun()
+	level := testLevel(validator.Config)
+	state := sim.NewState(validator.Config, level)
+
+	inputs := humanInputs(300)
+	expected := sim.Advance(validator.Config, level, state, inputs)
+	expected.Bananas = 1
+	// Two positions for one banana: only bananaGain pays, the extra is ignored.
+	segment := Segment{Index: 0, Inputs: inputs, ClientState: expected, BananaPicks: []float32{0, 0}}
+
+	verdict := validator.Validate(run, level, state, segment, segmentDuration(run, 300), time.Now())
+	if !verdict.Accepted {
+		t.Fatalf("capped picks rejected: %s", verdict.Reason)
+	}
+	if verdict.BananaCoefGain != 1 {
+		t.Fatalf("coef gain %v, want 1", verdict.BananaCoefGain)
+	}
+}
+
+func TestValidateLegacyPicksPayBaseTier(t *testing.T) {
+	validator := testValidator()
+	run := testRun()
+	level := testLevel(validator.Config)
+	state := sim.NewState(validator.Config, level)
+
+	inputs := humanInputs(300)
+	expected := sim.Advance(validator.Config, level, state, inputs)
+	expected.Bananas = 3
+	// No positions: the segment predates the field and pays the base tier.
+	segment := Segment{Index: 0, Inputs: inputs, ClientState: expected}
+
+	verdict := validator.Validate(run, level, state, segment, segmentDuration(run, 300), time.Now())
+	if !verdict.Accepted {
+		t.Fatalf("legacy segment rejected: %s", verdict.Reason)
+	}
+	if verdict.BananaCoefGain != 3 {
+		t.Fatalf("legacy coef gain %v, want 3", verdict.BananaCoefGain)
 	}
 }
 

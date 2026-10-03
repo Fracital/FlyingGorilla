@@ -18,15 +18,18 @@ public sealed partial class RankedApi : MonoBehaviour
 	[Serializable] public sealed class GatchaResponse { public GatchaResult[] results; public SkinState skins; public Wallet wallet; public ApiError error; }
 	[Serializable] public sealed class SkinUpgradeResponse { public bool success; public int old_level; public int new_level; public SkinState skins; public ApiError error; }
 	[Serializable] public sealed class SlotSpinResponse { public int[] reels; public int win_count; public string payout_type; public WalletValue payout; public int jackpot_remaining; public Wallet wallet; public ApiError error; }
+	[Serializable] public sealed class SlotChestResponse { public int rarity; public string payout_type; public WalletValue payout; public bool jackpot; public Wallet wallet; public ApiError error; }
 	[Serializable] public sealed class InventoryItem { public string item_id; public string instance_id; public int remaining_uses; }
 	[Serializable] private sealed class ConsumeRequest { public string instance_id; public string idempotency_key; }
 	[Serializable] private sealed class OpenRequest { public string instance_id; public string key_instance_id; public string idempotency_key; }
 	[Serializable] private sealed class GatchaRequest { public int count; public string idempotency_key; }
 	[Serializable] private sealed class SkinUpgradeRequest { public int item_id; public string idempotency_key; }
 	[Serializable] private sealed class SlotSpinRequest { public int grade; public string idempotency_key; }
+	[Serializable] private sealed class SlotChestRequest { public int rarity; public string idempotency_key; }
 	[Serializable] private sealed class EndlessScoreRequest { public int score; public string idempotency_key; }
 	[Serializable] private sealed class SlotProgressRequest { public int level; public string idempotency_key; }
 	[Serializable] private sealed class BananaClaimRequest { public int bananas; public string idempotency_key; }
+	[Serializable] private sealed class BananaValueClaimRequest { public WalletValue value; public string idempotency_key; }
 	[Serializable] public sealed class Response { public string token; public Player player; public Wallet wallet; public SkinState skins; public bool active_run; public InventoryItem earned_chest; public Entry[] entries; public Entry entry; public ApiError error; public ConfigValue[] values; public string source; public InventoryItem[] inventory; public InventoryItem consumed; public InventoryItem container; public InventoryItem key; public InventoryItem[] granted_items; public string revision; }
 	[Serializable] public sealed class ApiError { public string code; public string message; }
 	[Serializable] private sealed class Registration { public string display_name; public string registration_key; }
@@ -43,8 +46,10 @@ public sealed partial class RankedApi : MonoBehaviour
 		public GatchaRequest pending_gatcha;
 		public SkinUpgradeRequest pending_skin_upgrade;
 		public SlotSpinRequest pending_slot_spin;
+		public SlotChestRequest pending_slot_chest;
 		public int pending_slot_level;
 		public BananaClaimRequest pending_bananas;
+		public BananaValueClaimRequest pending_banana_value;
 		// Account system. registration_key doubles as the device key.
 		public string access_token;
 		public string refresh_token;

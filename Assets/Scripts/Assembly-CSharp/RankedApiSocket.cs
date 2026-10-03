@@ -27,7 +27,7 @@ public sealed partial class RankedApi
 		{"GET /wallet", "wallet.get"}, {"POST /wallet/consume", "wallet.consume"}, {"GET /inventory", "inventory.get"},
 		{"POST /inventory/consume", "inventory.consume"}, {"POST /inventory/open", "inventory.open"}, {"GET /skins", "skins.get"},
 		{"POST /skins/select", "skins.select"}, {"POST /skins/claim", "skins.claim"}, {"POST /skins/upgrade", "skins.upgrade"},
-		{"POST /gatcha/draw", "gatcha.draw"}, {"POST /slot/spin", "slot.spin"}, {"GET /leaderboard", "leaderboard.get"},
+		{"POST /gatcha/draw", "gatcha.draw"}, {"POST /slot/spin", "slot.spin"}, {"POST /slot/chest", "slot.chest"}, {"GET /leaderboard", "leaderboard.get"},
 		{"GET /leaderboard/me", "leaderboard.self"}, {"POST /stats/endless", "stats.endless"}, {"POST /stats/slot", "stats.slot"},
 		{"POST /runs/start", "run.start"}, {"POST /runs/bananas", "run.bananas"}
 	};

@@ -48,8 +48,12 @@ public class LotteryPrize
 			}
 			break;
 		case PrizeType.CoinValue:
-			Inventory.BananaValue.Earn(multip * Amount);
+		{
+			// Commit to the server so the multiplier survives the next wallet sync.
+			GR_InfiniCoin.InfiniCoin gain = multip * Amount;
+			RankedApi.Instance.ClaimBananaValue(gain, null);
 			break;
+		}
 		}
 	}
 

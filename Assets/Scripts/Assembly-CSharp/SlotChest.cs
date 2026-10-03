@@ -127,35 +127,37 @@ public class SlotChest : MonoBehaviour, IPointerClickHandler, IEventSystemHandle
 	private void RewardAdCompleted(RewardedAdNetwork network, AdPlacement placement)
 	{
 		Debug.Log("rewardad_completed");
-		int num = Random.Range(currentRarity * 5 + 1, currentRarity * 5 + 6);
-		InfiniCoin earn0 = Inventory.BananaValue.Value * num;
-		if (Random.Range(0f, 1f) < (float)currentRarity * 0.1f * (float)currentRarity)
-		{
-			PopupUI.ShowPopup(LocalizationSafe.Get(youEarned), "Jackpot", new string[2] { LocalizationSafe.Get(yes), LocalizationSafe.Get(no) }).AddListener(delegate(int x)
-			{
-				slotController.StartJackpot();
-			});
-		}
-		else
-		{
-			float value = Random.Range(0f, 1f);
-			string popupTitle = LocalizationSafe.Get(youEarned);
-			if (value >= 0.3f)
-			{
-				PopupUI.ShowPopup(popupTitle, string.Format("{0}Diamonds", earn0), new string[2] { LocalizationSafe.Get(yes), LocalizationSafe.Get(no) }).AddListener(delegate(int x)
-				{
-					Inventory.Diamond.Earn(earn0);
-				});
-			}
-			else
-			{
-				PopupUI.ShowPopup(popupTitle, string.Format("{0}G", earn0), new string[2] { LocalizationSafe.Get(yes), LocalizationSafe.Get(no) }).AddListener(delegate(int x)
-				{
-					Inventory.Gold.Earn(earn0);
-				});
-			}
-		}
+		int rarity = currentRarity;
 		Hide();
 		currentRarity = -1;
+		if (rarity < 0)
+		{
+			return;
+		}
+		// The payout is drawn server side so it survives the next wallet refresh.
+		RankedApi.Instance.ClaimSlotChest(rarity, delegate(RankedApi.SlotChestResponse reply, string failure)
+		{
+			if (!string.IsNullOrEmpty(failure) || reply == null)
+			{
+				PopupUI.ShowToast("Chest reward failed: " + (failure ?? "unknown error"));
+				return;
+			}
+			if (reply.jackpot)
+			{
+				PopupUI.ShowPopup(LocalizationSafe.Get(youEarned), "Jackpot", new string[2] { LocalizationSafe.Get(yes), LocalizationSafe.Get(no) }).AddListener(delegate(int x)
+				{
+					slotController.StartJackpot();
+				});
+				return;
+			}
+			if (reply.payout == null)
+			{
+				return;
+			}
+			InfiniCoin earned = new InfiniCoin(reply.payout.@base, reply.payout.k_power);
+			string suffix = reply.payout_type == "diamond" ? "Diamonds" : "G";
+			PopupUI.ShowPopup(LocalizationSafe.Get(youEarned), string.Format("{0}{1}", earned, suffix),
+				new string[2] { LocalizationSafe.Get(yes), LocalizationSafe.Get(no) });
+		});
 	}
 }

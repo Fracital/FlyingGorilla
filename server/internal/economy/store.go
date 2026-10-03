@@ -218,25 +218,101 @@ func coinValueBoost(ctx context.Context, tx txer, accountID string) (float64, er
 	return boost, nil
 }
 
-func CreditBananaPickupsWithin(ctx context.Context, tx txer, accountID string, count int) (Wallet, error) {
-	if count <= 0 {
+// CreditBananaPickupsWithin pays a settled run's bananas. coefSum is the summed
+// per-pickup tier coefficient (Banana.GetCoinPower's gpCoef), so the gold credit
+// mirrors the client: bananaValue * coefSum * (1 + CoinValue boost). coefSum of
+// zero means no bananas were collected and is a no-op.
+func CreditBananaPickupsWithin(ctx context.Context, tx txer, accountID string, coefSum float64) (Wallet, error) {
+	if coefSum < 0 {
 		return Wallet{}, ErrInvalidRequest
 	}
 	wallet, err := lockedWallet(ctx, tx, accountID)
 	if err != nil {
 		return Wallet{}, err
 	}
+	if coefSum == 0 {
+		return wallet, nil
+	}
 	boost, err := coinValueBoost(ctx, tx, accountID)
 	if err != nil {
 		return Wallet{}, err
 	}
-	gain := normalize(Value{Base: wallet.Banana.Base * float64(count) * (1 + boost), KPower: wallet.Banana.KPower})
+	gain := normalize(Value{Base: wallet.Banana.Base * coefSum * (1 + boost), KPower: wallet.Banana.KPower})
 	if gain.Base <= 0 {
 		return wallet, nil
 	}
 	wallet.Gold = add(wallet.Gold, gain)
 	if err := writeValue(ctx, tx, accountID, "gold", wallet.Gold); err != nil {
 		return Wallet{}, err
+	}
+	return wallet, nil
+}
+
+// ClaimBananaValueWithin grows the account's banana multiplier by a lottery
+// CoinValue prize. The server owns this value, so the prize commits here or the
+// next wallet snapshot would clamp the client's display back down.
+func ClaimBananaValueWithin(ctx context.Context, tx txer, accountID string, value Value) (Wallet, error) {
+	if !validValue(value) {
+		return Wallet{}, ErrInvalidRequest
+	}
+	wallet, err := lockedWallet(ctx, tx, accountID)
+	if err != nil {
+		return Wallet{}, err
+	}
+	wallet.Banana = add(wallet.Banana, value)
+	if err := writeValue(ctx, tx, accountID, "banana", wallet.Banana); err != nil {
+		return Wallet{}, err
+	}
+	return wallet, nil
+}
+
+// ClaimBananaValue credits a lottery CoinValue prize once per idempotency key.
+func (s *Store) ClaimBananaValue(ctx context.Context, accountID string, value Value, key string) (Wallet, error) {
+	if !validValue(value) || len(key) < 8 || len(key) > 128 {
+		return Wallet{}, ErrInvalidRequest
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Wallet{}, fmt.Errorf("economy: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	hash := sha256.Sum256([]byte(key))
+	var stored []byte
+	err = tx.QueryRow(ctx, `SELECT response FROM idempotency_receipts
+		WHERE account_id = $1 AND scope = 'lottery/banana-value' AND key_hash = $2`, accountID, hash[:]).Scan(&stored)
+	if err == nil {
+		var receipt struct {
+			Value  Value   `json:"value"`
+			Wallet *Wallet `json:"wallet"`
+		}
+		if err := json.Unmarshal(stored, &receipt); err != nil {
+			return Wallet{}, fmt.Errorf("economy: decode banana-value receipt: %w", err)
+		}
+		if receipt.Value != value {
+			return Wallet{}, ErrIdempotencyConflict
+		}
+		if receipt.Wallet == nil {
+			return WalletWithin(ctx, tx, accountID)
+		}
+		return *receipt.Wallet, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return Wallet{}, fmt.Errorf("economy: read banana-value receipt: %w", err)
+	}
+	wallet, err := ClaimBananaValueWithin(ctx, tx, accountID, value)
+	if err != nil {
+		return Wallet{}, err
+	}
+	receipt, _ := json.Marshal(struct {
+		Value  Value  `json:"value"`
+		Wallet Wallet `json:"wallet"`
+	}{value, wallet})
+	if _, err := tx.Exec(ctx, `INSERT INTO idempotency_receipts (account_id, scope, key_hash, response)
+		VALUES ($1, 'lottery/banana-value', $2, $3)`, accountID, hash[:], receipt); err != nil {
+		return Wallet{}, fmt.Errorf("economy: write banana-value receipt: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Wallet{}, fmt.Errorf("economy: commit: %w", err)
 	}
 	return wallet, nil
 }
@@ -332,7 +408,8 @@ func (s *Store) ClaimBananaPickups(ctx context.Context, accountID string, count 
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return Wallet{}, fmt.Errorf("economy: read banana receipt: %w", err)
 	}
-	if _, err := CreditBananaPickupsWithin(ctx, tx, accountID, count); err != nil {
+	// Banana Rush pickups have no tier positions, so they pay the base coefficient.
+	if _, err := CreditBananaPickupsWithin(ctx, tx, accountID, float64(count)); err != nil {
 		return Wallet{}, err
 	}
 	wallet, err := WalletWithin(ctx, tx, accountID)

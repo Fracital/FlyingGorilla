@@ -20,6 +20,9 @@ type Level struct {
 	BackgroundNum int        `json:"background_num"`
 	RiverColor    int        `json:"river_color"`
 	Obstacles     []Obstacle `json:"obstacles"`
+	// Diagnostic only: hold MoveBlock bands at their unmoved pose. Never set on
+	// the validation path.
+	StaticMoveBlocks bool `json:"-"`
 }
 
 func clamp(value, low, high float32) float32 {
