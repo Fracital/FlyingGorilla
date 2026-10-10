@@ -1,3 +1,5 @@
+// Transcribed from the APK's compiled Shader Graphs/Hologram forward program
+// (recovery/shaders/Shader_Graphs_Hologram.txt).
 Shader "Shader Graphs/Hologram" {
 	Properties {
 		_Color ("Color", Vector) = (0,1,0.1353679,1)
@@ -19,7 +21,7 @@ Shader "Shader Graphs/Hologram" {
 		LOD 200
 
 		Pass {
-			Name "ForwardUnlit"
+			Name "Universal Forward"
 			Tags { "LightMode" = "UniversalForward" }
 
 			Blend SrcAlpha OneMinusSrcAlpha
@@ -30,8 +32,11 @@ Shader "Shader Graphs/Hologram" {
 			#pragma vertex vert
 			#pragma fragment frag
 			#pragma target 3.0
+			#pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+			#pragma multi_compile_fragment _ _SHADOWS_SOFT
+			#pragma multi_compile_fog
 
-			#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+			#include "SG_LitSkinCommon.hlsl"
 
 			CBUFFER_START(UnityPerMaterial)
 				float4 _Color;
@@ -44,41 +49,28 @@ Shader "Shader Graphs/Hologram" {
 				float _QueueControl;
 			CBUFFER_END
 
-			struct Attributes {
-				float4 positionOS : POSITION;
-				float3 normalOS : NORMAL;
-				float2 uv : TEXCOORD0;
-			};
+			Varyings vert(Attributes input) { return SkinVert(input); }
 
-			struct Varyings {
-				float4 positionCS : SV_POSITION;
-				float2 uv : TEXCOORD0;
-				float3 normalWS : TEXCOORD1;
-				float3 viewDirWS : TEXCOORD2;
-			};
-
-			Varyings vert(Attributes input) {
-				Varyings output;
-				VertexPositionInputs positions = GetVertexPositionInputs(input.positionOS.xyz);
-				output.positionCS = positions.positionCS;
-				output.uv = input.uv;
-				output.normalWS = TransformObjectToWorldNormal(input.normalOS);
-				output.viewDirWS = GetWorldSpaceViewDir(positions.positionWS);
-				return output;
+			// Shader Graph Checkerboard node with ColorA = 0, ColorB = 1.
+			float Checkerboard(float2 uv, float2 frequency) {
+				uv = (uv + 0.5) * frequency;
+				float4 d = float4(ddx(uv), ddy(uv));
+				float2 duv = sqrt(float2(dot(d.xz, d.xz), dot(d.yw, d.yw)));
+				float2 dist = 4.0 * abs(frac(uv + 0.25) - 0.5) - 1.0;
+				float2 scale = 0.35 / duv;
+				float limiter = sqrt(saturate(1.1 - max(duv.x, duv.y)));
+				float2 va = clamp(dist * scale, -1.0, 1.0);
+				return saturate(0.5 + 0.5 * va.x * va.y * limiter);
 			}
 
 			half4 frag(Varyings input) : SV_TARGET {
-				float3 normalWS = normalize(input.normalWS);
-				float3 viewDirWS = normalize(input.viewDirWS);
-				float rim = pow(saturate(1.0 - saturate(dot(normalWS, viewDirWS))), max(1e-3, Vector1_2B5CF0C2));
-
-				// CheckBoard.x is scanline thickness, .y is scanline density.
-				float scan = frac(input.uv.y * Vector2_58A3C935.y - _Time.y * Vector1_3709E758);
-				float scanlines = step(Vector2_58A3C935.x, scan);
-
-				float3 rgb = lerp(_Color.rgb, _HoloColor.rgb, rim) + _HoloColor.rgb * rim;
-				float alpha = saturate(Vector1_823B03B4 * scanlines + rim);
-				return half4(rgb, alpha);
+				float2 sp = input.screenPos.xy / input.screenPos.w;
+				float2 uv = sp * float2(0.1, Vector1_2B5CF0C2) + float2(0.0, _Time.y * Vector1_3709E758);
+				float checker = Checkerboard(uv, Vector2_58A3C935.xy);
+				float alpha = checker + Vector1_823B03B4;
+				clip(alpha - 0.5);
+				half3 rgb = SkinLit(input, (1.0 - checker) * _Color.rgb * 0.96, checker * _HoloColor.rgb, 1);
+				return half4(rgb, saturate(alpha));
 			}
 			ENDHLSL
 		}

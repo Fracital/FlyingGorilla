@@ -1,3 +1,5 @@
+// Transcribed from the APK's compiled TSF/BaseOutline1 programs
+// (recovery/shaders/TSF_BaseOutline1.txt). Original: UsePass "TSF/Base1/BASE" + outline.
 Shader "TSF/BaseOutline1" {
 	Properties {
 		[MaterialToggle(_TEX_ON)] _DetailTex ("Enable Detail texture", Float) = 0
@@ -20,121 +22,47 @@ Shader "TSF/BaseOutline1" {
 		LOD 200
 
 		Pass {
-			Name "Outline"
-			Tags { "LightMode" = "SRPDefaultUnlit" }
+			Name "BASE"
+			Tags { "LightMode" = "UniversalForward" }
 
-			Cull Front
+			Cull Back
 			ZWrite On
 
 			HLSLPROGRAM
 			#pragma vertex vert
 			#pragma fragment frag
 			#pragma target 3.0
+			#pragma shader_feature_local _TEX_ON
+			#pragma shader_feature_local _COLOR_ON
 
 			#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-
-			CBUFFER_START(UnityPerMaterial)
-				float4 _MainTex_ST;
-				float4 _Color;
-				float4 _OutlineColor;
-				float _DetailTex;
-				float _TintColor;
-				float _VertexColor;
-				float _Brightness;
-				float _Outline;
-			CBUFFER_END
-
-			struct Attributes {
-				float4 positionOS : POSITION;
-				float3 normalOS : NORMAL;
-			};
-
-			struct Varyings {
-				float4 positionCS : SV_POSITION;
-			};
-
-			Varyings vert(Attributes input) {
-				Varyings output;
-				float3 positionOS = input.positionOS.xyz + normalize(input.normalOS) * _Outline;
-				output.positionCS = TransformObjectToHClip(positionOS);
-				return output;
-			}
-
-			half4 frag(Varyings input) : SV_TARGET {
-				return half4(_OutlineColor.rgb, 1.0);
-			}
+			#include "TSF_Base1.hlsl"
 			ENDHLSL
 		}
 
 		Pass {
-			Name "ForwardLit"
-			Tags { "LightMode" = "UniversalForward" }
+			Name "OUTLINE"
+			Tags { "LightMode" = "SRPDefaultUnlit" }
 
-			Cull Back
+			Cull Front
+			ZWrite On
 
 			HLSLPROGRAM
-			#pragma vertex vert
-			#pragma fragment frag
+			#pragma vertex vertOutline
+			#pragma fragment fragOutline
 			#pragma target 3.0
-			#pragma shader_feature_local _VCOLOR_ON
 
 			#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-			#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+			#include "TSF_Base1.hlsl"
 
-			TEXTURE2D(_MainTex);
-			SAMPLER(sampler_MainTex);
-			TEXTURE2D(_ToonShade);
-			SAMPLER(sampler_ToonShade);
-
-			CBUFFER_START(UnityPerMaterial)
-				float4 _MainTex_ST;
-				float4 _Color;
-				float4 _OutlineColor;
-				float _DetailTex;
-				float _TintColor;
-				float _VertexColor;
-				float _Brightness;
-				float _Outline;
-			CBUFFER_END
-
-			struct Attributes {
-				float4 positionOS : POSITION;
-				float3 normalOS : NORMAL;
-				float2 uv : TEXCOORD0;
-				float4 color : COLOR;
-			};
-
-			struct Varyings {
-				float4 positionCS : SV_POSITION;
-				float2 uv : TEXCOORD0;
-				float3 normalWS : TEXCOORD1;
-				float4 color : COLOR;
-			};
-
-			Varyings vert(Attributes input) {
-				Varyings output;
-				VertexPositionInputs positions = GetVertexPositionInputs(input.positionOS.xyz);
-				output.positionCS = positions.positionCS;
-				output.uv = TRANSFORM_TEX(input.uv, _MainTex);
-				output.normalWS = TransformObjectToWorldNormal(input.normalOS);
-				output.color = input.color;
-				return output;
+			float4 vertOutline(Attributes input) : SV_POSITION {
+				// The compiled program scales _Outline by 0.01 before pushing along the normal.
+				float3 positionOS = input.positionOS.xyz + normalize(input.normalOS) * _Outline * 0.01;
+				return TransformObjectToHClip(positionOS);
 			}
 
-			half4 frag(Varyings input) : SV_TARGET {
-				half4 albedo = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv) * _Color;
-				#ifdef _VCOLOR_ON
-				albedo *= input.color;
-				#endif
-
-				Light mainLight = GetMainLight();
-				float3 normalWS = normalize(input.normalWS);
-				// Half-lambert drives the toon ramp lookup rather than lighting directly.
-				half ramp = saturate(dot(normalWS, mainLight.direction)) * 0.5 + 0.5;
-				half3 shade = SAMPLE_TEXTURE2D(_ToonShade, sampler_ToonShade, float2(ramp, 0.5)).rgb;
-
-				half3 rgb = albedo.rgb * shade * mainLight.color * _Brightness;
-				return half4(rgb, albedo.a);
+			half4 fragOutline(float4 positionCS : SV_POSITION) : SV_TARGET {
+				return _OutlineColor;
 			}
 			ENDHLSL
 		}

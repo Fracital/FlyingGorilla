@@ -1,3 +1,5 @@
+// Transcribed from the APK's compiled Shader Graphs/Rim forward program
+// (recovery/shaders/Shader_Graphs_Rim.txt).
 Shader "Shader Graphs/Rim" {
 	Properties {
 		_Color ("Color", Vector) = (0,0,0,0)
@@ -17,7 +19,7 @@ Shader "Shader Graphs/Rim" {
 		LOD 200
 
 		Pass {
-			Name "ForwardUnlit"
+			Name "Universal Forward"
 			Tags { "LightMode" = "UniversalForward" }
 
 			Blend SrcAlpha OneMinusSrcAlpha
@@ -28,8 +30,11 @@ Shader "Shader Graphs/Rim" {
 			#pragma vertex vert
 			#pragma fragment frag
 			#pragma target 3.0
+			#pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+			#pragma multi_compile_fragment _ _SHADOWS_SOFT
+			#pragma multi_compile_fog
 
-			#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+			#include "SG_LitSkinCommon.hlsl"
 
 			CBUFFER_START(UnityPerMaterial)
 				float4 _Color;
@@ -40,34 +45,16 @@ Shader "Shader Graphs/Rim" {
 				float _QueueControl;
 			CBUFFER_END
 
-			struct Attributes {
-				float4 positionOS : POSITION;
-				float3 normalOS : NORMAL;
-			};
-
-			struct Varyings {
-				float4 positionCS : SV_POSITION;
-				float3 normalWS : TEXCOORD0;
-				float3 viewDirWS : TEXCOORD1;
-			};
-
-			Varyings vert(Attributes input) {
-				Varyings output;
-				VertexPositionInputs positions = GetVertexPositionInputs(input.positionOS.xyz);
-				output.positionCS = positions.positionCS;
-				output.normalWS = TransformObjectToWorldNormal(input.normalOS);
-				output.viewDirWS = GetWorldSpaceViewDir(positions.positionWS);
-				return output;
-			}
+			Varyings vert(Attributes input) { return SkinVert(input); }
 
 			half4 frag(Varyings input) : SV_TARGET {
-				float3 normalWS = normalize(input.normalWS);
-				float3 viewDirWS = normalize(input.viewDirWS);
-				float rim = pow(saturate(1.0 - saturate(dot(normalWS, viewDirWS))), max(1e-3, _RimPower));
-
-				float3 rgb = _Color.rgb + _RimColor.rgb * rim;
-				float alpha = saturate(_Color.a * Vector1_F83C906D + rim);
-				return half4(rgb, alpha);
+				float3 n = normalize(input.normalWS);
+				float3 v = normalize(input.viewDirWS);
+				float rim = pow(1.0 - saturate(dot(n, v)), _RimPower);
+				float alpha = rim + Vector1_F83C906D;
+				clip(alpha - 0.5);
+				half3 rgb = SkinLit(input, _Color.rgb * 0.96, rim * _RimColor.rgb, 1);
+				return half4(rgb, saturate(alpha));
 			}
 			ENDHLSL
 		}

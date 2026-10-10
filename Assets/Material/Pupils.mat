@@ -8,7 +8,7 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: Pupils
-  m_Shader: {fileID: 4800000, guid: e87c9928c6c7b4216b803831065c8793, type: 3}
+  m_Shader: {fileID: 4800000, guid: ea8ef24f39530e04695690023a83aad2, type: 3}
   m_ValidKeywords: []
   m_InvalidKeywords: []
   m_LightmapFlags: 4

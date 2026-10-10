@@ -1,47 +1,54 @@
-Shader "SgLib/Skybox/VerticalGradient (AssetRipper Stub)" {
+// Transcribed from the APK's compiled SgLib/Skybox/VerticalGradient program
+// (recovery/shaders/SgLib_Skybox_VerticalGradient.txt).
+Shader "SgLib/Skybox/VerticalGradient" {
 	Properties {
 		_ColorHigh ("Color Top", Vector) = (1,1,1,1)
 		_ColorLow ("Color Bottom", Vector) = (1,1,1,1)
 		_GradientBias ("Gradient Bias", Range(0, 1)) = 0.5
 	}
-	//DummyShaderTextExporter
-	SubShader{
-		Tags { "RenderType" = "Opaque" }
-		LOD 200
 
-		Pass
-		{
+	SubShader {
+		Tags {
+			"RenderPipeline" = "UniversalPipeline"
+			"RenderType" = "Opaque"
+			"Queue" = "Geometry"
+		}
+		LOD 100
+
+		Pass {
+			Name "ForwardUnlit"
+			Tags { "LightMode" = "UniversalForward" }
+
 			HLSLPROGRAM
 			#pragma vertex vert
 			#pragma fragment frag
+			#pragma target 3.0
 
-			float4x4 unity_ObjectToWorld;
-			float4x4 unity_MatrixVP;
+			#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
-			struct Vertex_Stage_Input
-			{
-				float4 pos : POSITION;
-			};
+			CBUFFER_START(UnityPerMaterial)
+				float4 _ColorHigh;
+				float4 _ColorLow;
+				float _GradientBias;
+			CBUFFER_END
 
-			struct Vertex_Stage_Output
-			{
-				float4 pos : SV_POSITION;
-			};
-
-			Vertex_Stage_Output vert(Vertex_Stage_Input input)
-			{
-				Vertex_Stage_Output output;
-				output.pos = mul(unity_MatrixVP, mul(unity_ObjectToWorld, input.pos));
-				return output;
+			float4 vert(float4 positionOS : POSITION) : SV_POSITION {
+				return TransformObjectToHClip(positionOS.xyz);
 			}
 
-			float4 frag(Vertex_Stage_Output input) : SV_TARGET
-			{
-				return float4(1.0, 1.0, 1.0, 1.0); // RGBA
+			half4 frag(float4 positionCS : SV_POSITION) : SV_TARGET {
+				float half_ = min(1.0 - _GradientBias, _GradientBias);
+				float lo = _GradientBias - half_;
+				float hi = _GradientBias + half_;
+				float y = positionCS.y / _ScreenParams.y;
+				#if UNITY_UV_STARTS_AT_TOP
+				y = 1.0 - y;
+				#endif
+				float t = smoothstep(lo, hi, y);
+				return lerp(_ColorLow, _ColorHigh, t);
 			}
-
 			ENDHLSL
 		}
 	}
-	Fallback "Unlit/Color"
+	Fallback Off
 }

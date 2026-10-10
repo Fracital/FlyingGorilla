@@ -25,64 +25,11 @@ Shader "TSF/Base1" {
 			#pragma vertex vert
 			#pragma fragment frag
 			#pragma target 3.0
-			#pragma shader_feature_local _VCOLOR_ON
+			#pragma shader_feature_local _TEX_ON
+			#pragma shader_feature_local _COLOR_ON
 
 			#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-			#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
-
-			TEXTURE2D(_MainTex);
-			SAMPLER(sampler_MainTex);
-			TEXTURE2D(_ToonShade);
-			SAMPLER(sampler_ToonShade);
-
-			CBUFFER_START(UnityPerMaterial)
-				float4 _MainTex_ST;
-				float4 _Color;
-				float _DetailTex;
-				float _TintColor;
-				float _VertexColor;
-				float _Brightness;
-			CBUFFER_END
-
-			struct Attributes {
-				float4 positionOS : POSITION;
-				float3 normalOS : NORMAL;
-				float2 uv : TEXCOORD0;
-				float4 color : COLOR;
-			};
-
-			struct Varyings {
-				float4 positionCS : SV_POSITION;
-				float2 uv : TEXCOORD0;
-				float3 normalWS : TEXCOORD1;
-				float4 color : COLOR;
-			};
-
-			Varyings vert(Attributes input) {
-				Varyings output;
-				VertexPositionInputs positions = GetVertexPositionInputs(input.positionOS.xyz);
-				output.positionCS = positions.positionCS;
-				output.uv = TRANSFORM_TEX(input.uv, _MainTex);
-				output.normalWS = TransformObjectToWorldNormal(input.normalOS);
-				output.color = input.color;
-				return output;
-			}
-
-			half4 frag(Varyings input) : SV_TARGET {
-				half4 albedo = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv) * _Color;
-				#ifdef _VCOLOR_ON
-				albedo *= input.color;
-				#endif
-
-				Light mainLight = GetMainLight();
-				float3 normalWS = normalize(input.normalWS);
-				// Half-lambert drives the toon ramp lookup rather than lighting directly.
-				half ramp = saturate(dot(normalWS, mainLight.direction)) * 0.5 + 0.5;
-				half3 shade = SAMPLE_TEXTURE2D(_ToonShade, sampler_ToonShade, float2(ramp, 0.5)).rgb;
-
-				half3 rgb = albedo.rgb * shade * mainLight.color * _Brightness;
-				return half4(rgb, albedo.a);
-			}
+			#include "TSF_Base1.hlsl"
 			ENDHLSL
 		}
 	}
