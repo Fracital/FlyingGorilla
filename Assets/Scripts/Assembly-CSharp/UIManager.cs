@@ -152,19 +152,7 @@ public class UIManager : MonoBehaviour
 			{
 				return;
 			}
-			// Respect the mode toggle: SetNextRandomLevel always forces level mode and
-			// would override an endless selection. Mirror the visible primary button.
-			MainButtonsView buttons = FindAnyObjectByType<MainButtonsView>();
-			bool levelMode = buttons == null || buttons.gameModeSwitch == null ||
-				buttons.gameModeSwitch.toggleSwitch == null || buttons.gameModeSwitch.toggleSwitch.isRight;
-			if (levelMode)
-			{
-				GamePlayManager.SetNextRandomLevel();
-			}
-			else
-			{
-				GamePlayManager.SetStageLevel(0);
-			}
+			SelectNextRankedStage();
 			PrepareLevel();
 		}
 	}
@@ -183,15 +171,19 @@ public class UIManager : MonoBehaviour
 		if (GamePlayManager.Instance) GamePlayManager.Instance.SuspendForSceneTransition();
 		// A level load supersedes a pending casino entry; left set, it reopens the casino on the next Title load.
 		TitleManager.IsShowLottery = false;
+		// Every entry point (clear, death, retry, title) lands here, so the mode toggle decides the stage.
+		if (GamePlayManager.IsEndlessSelected)
+		{
+			GamePlayManager.SetStageLevel(0);
+		}
 		// Banana Rush must override the stage before the run is requested; it is not server-validated.
-		if (BananaRushValue.Percent >= 100f)
+		else if (BananaRushValue.Percent >= 100f)
 		{
 			GamePlayManager.SetStageLevel(-1);
 		}
-		else if (GamePlayManager.StageLevel == -1)
+		else if (GamePlayManager.StageLevel < 1)
 		{
-			// Banana Rush parks the stage at -1 and only spends the meter, so without
-			// this every later entry would re-enter Banana Rush forever.
+			// Leaves endless (0) or Banana Rush (-1) and resumes the next uncleared level.
 			GamePlayManager.SetNextRandomLevel();
 		}
 		AcquireRunThenLoad();

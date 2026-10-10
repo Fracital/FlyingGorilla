@@ -10,10 +10,17 @@ public class RetryButton : MonoBehaviour
 			return;
 		}
 
-		if (!AdController.AddInterstitialAdPoint(1f))
+		if (AdController.AddInterstitialAdPoint(1f))
 		{
-			GamePlayManager.SetNextRandomLevel();
-			GamePlayManager.Instance.StartSeedLevelWithoutLoadScene();
+			return;
 		}
+		// In-place restart only handles seed stages.
+		if (GamePlayManager.IsEndlessSelected)
+		{
+			UIManager.Instance.PrepareLevel();
+			return;
+		}
+		GamePlayManager.SetNextRandomLevel();
+		GamePlayManager.Instance.StartSeedLevelWithoutLoadScene();
 	}
 }

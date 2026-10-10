@@ -54,6 +54,9 @@ public class GamePlayManager : MonoBehaviour
 		}
 	}
 
+	// Persisted by GameModeSelectSwitch on every toggle change; 0 means endless.
+	public static bool IsEndlessSelected => PlayerPrefs.GetInt("SelectBoxGameMode", 1) == 0;
+
 	public static void SetStageLevel(int level)
 	{
 		// The settled server verdict sets the next level while the clear outro is still
