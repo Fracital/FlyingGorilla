@@ -59,6 +59,9 @@ var migrations = []string{
 	`ALTER TABLE passkey_ceremonies DROP CONSTRAINT IF EXISTS passkey_ceremonies_kind_check`,
 	`ALTER TABLE passkey_ceremonies ADD CONSTRAINT passkey_ceremonies_kind_check CHECK (kind IN ('enrollment', 'assertion', 'discoverable_assertion'))`,
 	`CREATE INDEX IF NOT EXISTS passkey_ceremonies_expiry_idx ON passkey_ceremonies (expires_at)`,
+	`INSERT INTO skin_catalog (kind, item_id, rarity, get_way, require_value, is_human)
+	VALUES ('gorilla', 42, 0, 4, 0, false) ON CONFLICT (kind, item_id) DO NOTHING`,
+	SkinAbilityBackfill,
 }
 
 // SkinAbilityBackfill loads the per-skin ability values transcribed from
@@ -77,7 +80,7 @@ FROM (VALUES
 	(25, 2, 0.3), (26, 2, 0.4), (27, 3, 1.0), (28, 3, 2.0), (29, 3, 3.0),
 	(30, 4, 1.0), (31, 4, 0.2), (32, 4, 1.0), (33, 4, 0.5), (34, 2, 0.1),
 	(35, 3, 1.0), (36, 1, 1.0), (37, 3, 1.0), (38, 4, 1.0), (39, 3, 1.0),
-	(40, 4, 4.0), (41, 4, 5.0)
+	(40, 4, 4.0), (41, 4, 5.0), (42, 0, 0.5)
 ) AS v(item_id, ability_type, ability_power)
 WHERE c.kind = 'gorilla' AND c.item_id = v.item_id
 	AND (c.ability_type, c.ability_power) IS DISTINCT FROM (v.ability_type, v.ability_power)`

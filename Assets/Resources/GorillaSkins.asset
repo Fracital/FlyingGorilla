@@ -23,6 +23,15 @@ MonoBehaviour:
     ability:
       type: 0
       power: 0.5
+  - id: 42
+    rarity: 0
+    skinMaterial: {fileID: 2100000, guid: 3bf292ab2b7912945b6f6a0ef645b186, type: 2}
+    getWay: 4
+    requireValue: 0
+    isHuman: 0
+    ability:
+      type: 0
+      power: 0.5
   - id: 1
     rarity: 1
     skinMaterial: {fileID: 2100000, guid: 9f939da16a221c340808ef0130026874, type: 2}

@@ -70,6 +70,7 @@ INSERT INTO skin_catalog (kind, item_id, rarity, get_way, require_value, is_huma
 	('gorilla', 39, 2, 0, 0, false),
 	('gorilla', 40, 2, 0, 0, false),
 	('gorilla', 41, 4, 0, 4, false),
+	('gorilla', 42, 0, 4, 0, false),
 	('wing', 0, NULL, 0, 0, false),
 	('wing', 1, NULL, 0, 0, false),
 	('wing', 2, NULL, 0, 0, false),

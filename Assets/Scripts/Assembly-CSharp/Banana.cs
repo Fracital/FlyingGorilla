@@ -36,7 +36,9 @@ public class Banana : StageObject
 	{
 		InfiniCoin coin = GetCoinPower();
 		PlayerController.OfThisScene.ChargeInvincibleEnergy(1f);
-		Inventory.Gold.Earn(coin);
+		// In a server-validated run the server settles the gold; crediting it here
+		// banks a phantom balance the settlement wallet stomps back down.
+		if (!GorillaEye.Active) Inventory.Gold.Earn(coin);
 		GorillaEye.CountBanana(transform.position.z);
 		BananaRushValue.CountPickup();
 		EffectManager.ShowGetCoinEffect(transform.position, string.Format("+{0}G", coin));

@@ -26,6 +26,27 @@
     <meta name="twitter:image" content="TemplateData/icons/icon-512.png">
     <link rel="stylesheet" href="TemplateData/style.css">
     <link rel="manifest" href="manifest.webmanifest">
+    <script>
+      // FG_EARLY_SOCKET_BEGIN
+      // Open the ranked socket during page load so the handshake overlaps the
+      // Unity download/boot. Auth binds per-command later, so no token is needed
+      // here. The Unity jslib adopts this socket via window.__fgEarlySocket.
+      (function () {
+        try {
+          if (location.protocol !== "https:" && location.protocol !== "http:") return;
+          var path = location.pathname.replace(/\/index\.html?$/i, "").replace(/\/+$/, "");
+          var url = (location.protocol === "http:" ? "ws://" : "wss://") + location.host + path + "/socket";
+          var inbox = [];
+          var socket = new WebSocket(url, ["fg.v2", "fg.v1"]);
+          socket.binaryType = "arraybuffer";
+          socket.onmessage = function (event) {
+            if (inbox.length < 64) inbox.push(event.data);
+          };
+          window.__fgEarlySocket = { url: url, socket: socket, inbox: inbox };
+        } catch (e) { }
+      })();
+      // FG_EARLY_SOCKET_END
+    </script>
 #if SHOW_DIAGNOSTICS
     <link rel="stylesheet" href="<<<TemplateData/diagnostics.css>>>">
     <script src="<<<TemplateData/diagnostics.js>>>"></script>

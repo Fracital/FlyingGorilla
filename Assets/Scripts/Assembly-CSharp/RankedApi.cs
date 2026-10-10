@@ -126,6 +126,13 @@ public sealed partial class RankedApi : MonoBehaviour
 		if (saved.pending_gatcha != null && (saved.pending_gatcha.count < 1 || string.IsNullOrEmpty(saved.pending_gatcha.idempotency_key))) saved.pending_gatcha = null;
 		if (saved.pending_skin_upgrade != null && string.IsNullOrEmpty(saved.pending_skin_upgrade.idempotency_key)) saved.pending_skin_upgrade = null;
 		if (saved.pending_slot_spin != null && (saved.pending_slot_spin.grade < 0 || string.IsNullOrEmpty(saved.pending_slot_spin.idempotency_key))) saved.pending_slot_spin = null;
+		// Open the ranked socket at startup so a returning session does not wait for
+		// the first ranked call; on WebGL this also adopts the page-preopened socket.
+		if (HasSession)
+		{
+			socketResyncQueued = true;
+			Enqueue(RecoverSocket(), null);
+		}
 	}
 
 	private static string Secret()

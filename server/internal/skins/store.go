@@ -484,6 +484,10 @@ func (s *Store) Draw(ctx context.Context, accountID string, request DrawRequest,
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return DrawReply{}, fmt.Errorf("skins: reread draw receipt: %w", err)
 	}
+	// Price from the same owned set State reports, including default grants.
+	if err := reconcileProgressEntitlements(ctx, tx, accountID); err != nil {
+		return DrawReply{}, err
+	}
 	var ownedCount int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM skin_ownership
 		WHERE account_id = $1 AND kind = 'gorilla' AND level > 0`, accountID).Scan(&ownedCount); err != nil {

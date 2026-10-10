@@ -177,6 +177,123 @@ func overlapsZ(fromZ, toZ, minZ, maxZ, bandStart, bandEnd float32) bool {
 	return fromZ+maxZ < bandStart && toZ+minZ > bandEnd
 }
 
+// colliderBox returns the world-axis-aligned X/Y bounds of one player collider
+// at the given player X. It is the tight reject used before the exact primitive
+// test. Z is handled separately by the swept-Z band window.
+func colliderBox(collider PlayerCollider, posX float32) bandBox {
+	cx, cy := posX+collider.CentreX, collider.CentreY
+	switch collider.Kind {
+	case ColliderSphere:
+		r := collider.Radius
+		return bandBox{cx - r, cx + r, cy - r, cy + r}
+	case ColliderCapsule:
+		r, h := collider.Radius, collider.HalfLength
+		switch collider.Direction {
+		case "x":
+			return bandBox{cx - h - r, cx + h + r, cy - r, cy + r}
+		default: // "y", "z" both span only the radius in X/Y
+			return bandBox{cx - r, cx + r, cy - r, cy + r}
+		}
+	default: // ColliderBox
+		return bandBox{cx - collider.HalfX, cx + collider.HalfX, cy - collider.HalfY, cy + collider.HalfY}
+	}
+}
+
+// shapeOverlapsBand reports whether the exact primitive of one player collider
+// at player (posX, toZ) touches the (already motion-resolved) lethal band box.
+// The band Z range is [bandStart, bandEnd] in world space; the collider world Z
+// is toZ + CentreZ, matching how overlapsZ shifts the box hull by toZ. All
+// shapes are inscribed subsets of the real Unity collider, so a positive here
+// is a genuine contact, never an invented one.
+func shapeOverlapsBand(collider PlayerCollider, posX, toZ, bandStart, bandEnd float32, band bandBox) bool {
+	cx, cy, cz := posX+collider.CentreX, collider.CentreY, toZ+collider.CentreZ
+	switch collider.Kind {
+	case ColliderSphere:
+		return sphereHitsBox(cx, cy, cz, collider.Radius, band.minX, band.maxX, band.minY, band.maxY, bandStart, bandEnd)
+	case ColliderCapsule:
+		ax, ay, az := cx, cy, cz
+		bx, by, bz := cx, cy, cz
+		switch collider.Direction {
+		case "x":
+			ax, bx = cx-collider.HalfLength, cx+collider.HalfLength
+		case "z":
+			az, bz = cz-collider.HalfLength, cz+collider.HalfLength
+		default: // "y"
+			ay, by = cy-collider.HalfLength, cy+collider.HalfLength
+		}
+		return capsuleHitsBox(ax, ay, az, bx, by, bz, collider.Radius, band.minX, band.maxX, band.minY, band.maxY, bandStart, bandEnd)
+	default: // ColliderBox
+		return cx+collider.HalfX >= band.minX && cx-collider.HalfX <= band.maxX &&
+			cy+collider.HalfY >= band.minY && cy-collider.HalfY <= band.maxY &&
+			cz+collider.HalfZ >= bandStart && cz-collider.HalfZ <= bandEnd
+	}
+}
+
+// sphereHitsBox is the exact sphere-vs-AABB test: clamp the centre to the box
+// and compare the squared distance to the radius.
+func sphereHitsBox(cx, cy, cz, radius, minX, maxX, minY, maxY, minZ, maxZ float32) bool {
+	dx := clamp(cx, minX, maxX) - cx
+	dy := clamp(cy, minY, maxY) - cy
+	dz := clamp(cz, minZ, maxZ) - cz
+	return dx*dx+dy*dy+dz*dz <= radius*radius
+}
+
+// capsuleHitsBox reduces capsule-vs-AABB to the distance between the capsule's
+// spine segment and the box, which must not exceed the radius. The exact
+// segment-to-AABB distance is found by sampling: for an axis-aligned spine the
+// closest point lies either with the spine coordinate clamped into the box, or
+// at a spine endpoint against the box face. Because every collider spine here
+// is axis-aligned, clamping each spine axis independently and taking the
+// minimum over the segment is exact.
+func capsuleHitsBox(ax, ay, az, bx, by, bz, radius, minX, maxX, minY, maxY, minZ, maxZ float32) bool {
+	// Distance from a point P to the box, squared.
+	pointBox := func(px, py, pz float32) float32 {
+		dx := maxOf(minX-px, maxOf(0, px-maxX))
+		dy := maxOf(minY-py, maxOf(0, py-maxY))
+		dz := maxOf(minZ-pz, maxOf(0, pz-maxZ))
+		return dx*dx + dy*dy + dz*dz
+	}
+	// The spine is axis-aligned, so at most one coordinate varies. Walk the
+	// segment in steps no larger than the radius so the sampled minimum tracks
+	// the true closest point within the inscribed-subset tolerance.
+	steps := 1
+	span := maxOf(absOf(bx-ax), maxOf(absOf(by-ay), absOf(bz-az)))
+	if radius > 0 && span > radius {
+		steps = int(span/radius) + 1
+	}
+	best := float32(math.MaxFloat32)
+	for i := 0; i <= steps; i++ {
+		t := float32(i) / float32(steps)
+		px := ax + (bx-ax)*t
+		py := ay + (by-ay)*t
+		pz := az + (bz-az)*t
+		if d := pointBox(px, py, pz); d < best {
+			best = d
+		}
+	}
+	return best <= radius*radius
+}
+
+// anyColliderHitsBand reports whether any configured player collider's exact
+// primitive touches the lethal band. Each collider is first cheap-rejected on
+// its own tight AABB before running the primitive test. toZ is the player's
+// world Z, used to place each collider's Z extent in world space.
+func anyColliderHitsBand(colliders []PlayerCollider, posX, toZ, bandStart, bandEnd float32, band bandBox) bool {
+	for _, collider := range colliders {
+		bounds := colliderBox(collider, posX)
+		if bounds.maxX < band.minX || bounds.minX > band.maxX {
+			continue
+		}
+		if bounds.maxY < band.minY || bounds.minY > band.maxY {
+			continue
+		}
+		if shapeOverlapsBand(collider, posX, toZ, bandStart, bandEnd, band) {
+			return true
+		}
+	}
+	return false
+}
+
 // collides tests the swept Z interval so a fast tick cannot tunnel through a
 // band. The second result means the only overlap was a mid-tween block.
 func collides(config Config, level Level, fromZ, toZ, posX float32) (bool, bool) {
@@ -208,6 +325,12 @@ func collides(config Config, level Level, fromZ, toZ, posX float32) (bool, bool)
 					continue
 				}
 				if part.MaxY < box.minY || part.MinY > box.maxY {
+					continue
+				}
+				// The box hull is a coarse union; when shape-accurate colliders
+				// are configured, an overlap only counts if a real primitive
+				// touches the band, eliminating lane-edge AABB false positives.
+				if len(config.PlayerColliders) > 0 && !anyColliderHitsBand(config.PlayerColliders, posX, toZ, bandStart, bandEnd, box) {
 					continue
 				}
 				if uncertain {

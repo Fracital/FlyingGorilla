@@ -14,6 +14,12 @@ public class GorillaSkinSetter : MonoBehaviour
 
 	private Material _previousMaterial;
 
+	private const int AllenDingSkinId = 42;
+
+	private const string AllenDingHeadResource = "AllenDingHead";
+
+	private const string HeadBoneName = "Head";
+
 	private void Awake()
 	{
 		_playerRenderer = GetComponentInChildren<Renderer>();
@@ -48,6 +54,46 @@ public class GorillaSkinSetter : MonoBehaviour
 			ChangeCharacterToHuman();
 		}
 		_playerRenderer.material = data.SkinAsset.skinMaterial;
+		UpdateHeadAttachment(data);
+	}
+
+	private void UpdateHeadAttachment(GorillaData data)
+	{
+		Transform existing = FindDescendant(transform, AllenDingHeadResource);
+		if (existing != null)
+		{
+			if (Application.isPlaying) Destroy(existing.gameObject);
+			else DestroyImmediate(existing.gameObject);
+		}
+		if (data == null || data.Id != AllenDingSkinId || data.IsHuman) return;
+		Transform headBone = FindDescendant(transform, HeadBoneName);
+		if (headBone == null)
+		{
+			Debug.LogWarning(string.Format("GorillaSkinSetter: no '{0}' bone under {1}", HeadBoneName, name), this);
+			return;
+		}
+		GameObject prefab = Resources.Load<GameObject>(AllenDingHeadResource);
+		if (prefab == null)
+		{
+			Debug.LogWarning(string.Format("GorillaSkinSetter: Resources/{0} not found", AllenDingHeadResource), this);
+			return;
+		}
+		GameObject head = Instantiate(prefab, headBone, false);
+		head.name = AllenDingHeadResource;
+		// Gatcha previews are re-layered before the material is set, so inherit the bone's layer.
+		foreach (Transform t in head.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = headBone.gameObject.layer;
+	}
+
+	private static Transform FindDescendant(Transform root, string childName)
+	{
+		for (int i = 0; i < root.childCount; i++)
+		{
+			Transform child = root.GetChild(i);
+			if (child.name == childName) return child;
+			Transform found = FindDescendant(child, childName);
+			if (found != null) return found;
+		}
+		return null;
 	}
 
 	public void SetWingActive(bool active)

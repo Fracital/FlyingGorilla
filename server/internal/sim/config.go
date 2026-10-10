@@ -63,6 +63,34 @@ type PlayerBox struct {
 	MaxZ float32 `json:"max_z"`
 }
 
+// Player collider shape kinds, mirroring the Unity Collider subtypes on the
+// player prefab.
+const (
+	ColliderBox     = "box"
+	ColliderSphere  = "sphere"
+	ColliderCapsule = "capsule"
+)
+
+// PlayerCollider is one player collider reduced to the primitive the collision
+// test needs. Centre is relative to the player origin in X/Z and absolute in Y,
+// matching PlayerBox. A capsule's segment runs along Direction ("x", "y", "z")
+// centred on Centre with the given HalfLength and Radius; a sphere uses Centre
+// and Radius; a box uses Centre and half-extents HalfX/HalfY/HalfZ. Shapes are
+// inscribed (a strict subset of the real collider) so the server may miss a
+// death but never invent one.
+type PlayerCollider struct {
+	Kind       string  `json:"kind"`
+	CentreX    float32 `json:"centre_x"`
+	CentreY    float32 `json:"centre_y"`
+	CentreZ    float32 `json:"centre_z"`
+	Radius     float32 `json:"radius,omitempty"`
+	HalfLength float32 `json:"half_length,omitempty"`
+	HalfX      float32 `json:"half_x,omitempty"`
+	HalfY      float32 `json:"half_y,omitempty"`
+	HalfZ      float32 `json:"half_z,omitempty"`
+	Direction  string  `json:"direction,omitempty"`
+}
+
 // Config is the tuning and asset shape the simulation depends on. It is hashed
 // into every run so a client cannot replay against different numbers.
 type Config struct {
@@ -79,11 +107,16 @@ type Config struct {
 	PlayerMinZ float32 `json:"player_min_z"`
 	PlayerMaxZ float32 `json:"player_max_z"`
 	// Union of inscribed collider boxes. Preferred over the scalar hull above.
-	PlayerBoxes     []PlayerBox `json:"player_boxes"`
-	BackgroundCount int         `json:"background_count"`
-	RiverColorCount int         `json:"river_color_count"`
-	LevelModeSpeed  [6]float32  `json:"level_mode_speed"`
-	SeedParts       []Part      `json:"seed_parts"`
+	PlayerBoxes []PlayerBox `json:"player_boxes"`
+	// Shape-accurate colliders. When present, an AABB-overlap candidate from
+	// PlayerBoxes must also be confirmed by one of these primitives to count as
+	// a death; this narrows lane-edge AABB false positives to the real capsule
+	// geometry. Empty keeps the box-only behaviour.
+	PlayerColliders []PlayerCollider `json:"player_colliders"`
+	BackgroundCount int              `json:"background_count"`
+	RiverColorCount int              `json:"river_color_count"`
+	LevelModeSpeed  [6]float32       `json:"level_mode_speed"`
+	SeedParts       []Part           `json:"seed_parts"`
 }
 
 var ErrInvalidConfig = errors.New("sim: invalid config")
@@ -100,6 +133,29 @@ func (config Config) Validate() error {
 	}
 	for _, box := range config.PlayerBoxes {
 		if box.MaxX < box.MinX || box.MaxY < box.MinY || box.MaxZ < box.MinZ {
+			return ErrInvalidConfig
+		}
+	}
+	for _, collider := range config.PlayerColliders {
+		switch collider.Kind {
+		case ColliderBox:
+			if collider.HalfX < 0 || collider.HalfY < 0 || collider.HalfZ < 0 {
+				return ErrInvalidConfig
+			}
+		case ColliderSphere:
+			if collider.Radius <= 0 {
+				return ErrInvalidConfig
+			}
+		case ColliderCapsule:
+			if collider.Radius <= 0 || collider.HalfLength < 0 {
+				return ErrInvalidConfig
+			}
+			switch collider.Direction {
+			case "x", "y", "z":
+			default:
+				return ErrInvalidConfig
+			}
+		default:
 			return ErrInvalidConfig
 		}
 	}
@@ -153,6 +209,19 @@ func (config Config) Hash() []byte {
 		writeFloat(box.MaxY)
 		writeFloat(box.MinZ)
 		writeFloat(box.MaxZ)
+	}
+	writeInt(len(config.PlayerColliders))
+	for _, collider := range config.PlayerColliders {
+		hash.Write([]byte(collider.Kind))
+		writeFloat(collider.CentreX)
+		writeFloat(collider.CentreY)
+		writeFloat(collider.CentreZ)
+		writeFloat(collider.Radius)
+		writeFloat(collider.HalfLength)
+		writeFloat(collider.HalfX)
+		writeFloat(collider.HalfY)
+		writeFloat(collider.HalfZ)
+		hash.Write([]byte(collider.Direction))
 	}
 	writeInt(config.BackgroundCount)
 	writeInt(config.RiverColorCount)

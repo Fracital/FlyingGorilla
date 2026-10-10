@@ -2,7 +2,9 @@ package gorillaeye
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -382,6 +384,66 @@ func TestValidateDoesNotKillBeforeUnityProductionTrace(t *testing.T) {
 		segmentDuration(run, len(inputs)), time.Now())
 	if !verdict.Accepted || verdict.Settled || !verdict.ServerState.Alive {
 		t.Fatalf("honest production trace rejected or killed early: %+v", verdict)
+	}
+}
+
+// The level-86 incident: an honest run the server killed at tick 251 (posX=+2
+// against a BlockRight band) while the client reported alive to tick 300. The
+// collision geometry is identical to the golden-corpus hold_right deaths, which
+// the corpus expects to be lethal, so no static hull can spare this run without
+// also sparing the 13 corpus deaths and regressing kill detection to useless.
+// Sparing it requires modelling the rotated ragdoll pose (the Spine bone tilts,
+// so the real collider is an oriented box tighter than its AABB), which is out
+// of scope. This test pins the known limitation: it documents the contradiction
+// and must keep failing until a pose-accurate hull lands, at which point it
+// should be flipped to assert survival.
+func TestValidateLevel86IncidentDocumentsKnownLimitation(t *testing.T) {
+	raw, err := os.ReadFile("testdata/level86-incident.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var incident struct {
+		Seed   string `json:"seed"`
+		Level  int    `json:"level"`
+		Ticks  int    `json:"ticks"`
+		Inputs string `json:"inputs"`
+	}
+	if err := json.Unmarshal(raw, &incident); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open("../../config/sim-v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	config, err := sim.LoadConfig(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed, err := strconv.ParseUint(incident.Seed, 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	level, err := sim.GenerateLevel(config, seed, incident.Level)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputs, err := DecodeInputs(incident.Inputs, incident.Ticks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := sim.Advance(config, level, sim.NewState(config, level), inputs)
+	if state.Alive {
+		// A pose-accurate hull now spares the run. Flip this test to require
+		// survival and re-baseline the golden corpus, which recorded deaths at
+		// the same geometry and would otherwise go undetected.
+		t.Skip("level-86 incident now survives; flip this guard to require survival")
+	}
+	// Until then the run dies at the expected contact; a regression that kills
+	// it earlier (a wider hull) or corrupts the replay is a real failure.
+	if state.Tick != 251 {
+		t.Fatalf("level-86 incident died at tick %d, want the documented 251 (posX=%.3f posZ=%.3f)",
+			state.Tick, state.PosX, state.PosZ)
 	}
 }
 

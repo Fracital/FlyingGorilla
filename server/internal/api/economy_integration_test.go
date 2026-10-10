@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"crypto/sha256"
+	"math"
 	"net/http/httptest"
 	"os"
 	"testing"
@@ -103,12 +104,13 @@ func TestGatchaHTTPRouteChargesAndReplays(t *testing.T) {
 		Skins skins.State `json:"skins"`
 	}
 	state := unpack[stateReply](t, call(legacy.handler, "GET", "/v2/skins", token, nil)).Skins
-	if len(state.Owned) != 2 || state.GatchaCost.Base != 1.3 {
+	// Default gorillas 0 and 42 plus wing 0; two owned gorillas price a draw at 1.3^2.
+	if len(state.Owned) != 3 || state.GatchaCost.Base != math.Pow(1.3, 2) {
 		t.Fatalf("skin state: %+v", state)
 	}
 	first := unpack[skins.DrawReply](t, call(legacy.handler, "POST", "/v2/gatcha/draw", token,
 		map[string]any{"count": 3, "idempotency_key": "gatcha-http"}))
-	if len(first.Results) != 3 || first.Wallet.Diamond.Base != 96.1 {
+	if len(first.Results) != 3 || first.Wallet.Diamond.Base != 94.93 {
 		t.Fatalf("gatcha response: %+v", first)
 	}
 	retry := unpack[skins.DrawReply](t, call(legacy.handler, "POST", "/v2/gatcha/draw", token,

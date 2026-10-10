@@ -71,7 +71,7 @@ public class GorillaData
 	{
 		int experience = PlayerPrefs.GetInt(ExperienceSaveKey(Id));
 		Level = Mathf.Clamp(PlayerPrefs.GetInt(LevelSaveKey, OldExperienceToOldLevel(experience)), 0, 100);
-		if (Id == 0 && Level <= 0)
+		if (SkinAsset.getWay == GorillaGetWay.Default && Level <= 0)
 		{
 			GetGorilla();
 		}

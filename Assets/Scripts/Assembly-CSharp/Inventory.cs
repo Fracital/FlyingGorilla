@@ -23,8 +23,10 @@ public class Inventory
 		Gold = new Currency("TotalGP", 0f);
 		Diamond = new Currency("EggCount", 5f);
 		LotteryMachineLevelMax = PlayerPrefs.GetInt("LotteryMachineLevelMax");
-		// Legacy int "CoinValue" seeds the float key of the same name.
-		BananaValue = new Currency("BananaValue", PlayerPrefs.GetFloat("CoinValue", PlayerPrefs.GetInt("CoinValue", 1)));
+		// The banana multiplier is server-owned. Seed neutral and let ApplyWallet
+		// set the real value; the legacy "CoinValue" key prices pickups with a
+		// value the server never recorded and will not pay against.
+		BananaValue = new Currency("BananaValue", 1f);
 		// op_LessThanOrEqual forwards to strict <, so an exactly-zero balance is never clamped.
 		if (BananaValue.Value <= 0)
 		{

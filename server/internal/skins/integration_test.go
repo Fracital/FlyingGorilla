@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"math"
 	"os"
 	"sync"
 	"testing"
@@ -47,7 +48,8 @@ func TestPostgresGatchaIsAtomicAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(before.Owned) != 2 || before.GatchaCost.Base != 1.3 || before.GatchaCost.KPower != 0 {
+	// Default gorillas 0 and 42 plus wing 0; two owned gorillas price a draw at 1.3^2.
+	if len(before.Owned) != 3 || before.GatchaCost.Base != math.Pow(1.3, 2) || before.GatchaCost.KPower != 0 {
 		t.Fatalf("initial skin state: %+v", before)
 	}
 
@@ -56,11 +58,11 @@ func TestPostgresGatchaIsAtomicAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(first.Results) != 10 || first.Wallet.Diamond.Base != 87 {
+	if len(first.Results) != 10 || first.Wallet.Diamond.Base != 83.1 {
 		t.Fatalf("draw reply: %+v", first)
 	}
 	for _, result := range first.Results {
-		if result.ItemType == 0 && (result.ItemID == 0 || result.ItemID == 1 || result.ItemID == 2 || result.ItemID == 4 || result.ItemID == 5 || result.ItemID == 6 || result.ItemID == 7 || result.ItemID == 8 || result.ItemID == 9 || result.ItemID == 10 || result.ItemID == 11 || result.ItemID == 12 || result.ItemID == 13 || result.ItemID == 14) {
+		if result.ItemType == 0 && (result.ItemID == 0 || result.ItemID == 1 || result.ItemID == 2 || result.ItemID == 4 || result.ItemID == 5 || result.ItemID == 6 || result.ItemID == 7 || result.ItemID == 8 || result.ItemID == 9 || result.ItemID == 10 || result.ItemID == 11 || result.ItemID == 12 || result.ItemID == 13 || result.ItemID == 14 || result.ItemID == 42) {
 			t.Fatalf("non-random gorilla in draw: %+v", result)
 		}
 		if result.ItemType == 1 && (result.ItemID < 1 || result.ItemID > 22) {
@@ -86,7 +88,7 @@ func TestPostgresGatchaIsAtomicAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if wallet.Diamond.Base != 87 {
+	if wallet.Diamond.Base != 83.1 {
 		t.Fatalf("draw charged more than once: %+v", wallet)
 	}
 }
@@ -153,7 +155,7 @@ func TestPostgresConcurrentGatchaReplayChargesOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if wallet.Diamond.Base != 98.7 {
+	if wallet.Diamond.Base != 98.31 {
 		t.Fatalf("concurrent replay charged twice: %+v", wallet)
 	}
 }

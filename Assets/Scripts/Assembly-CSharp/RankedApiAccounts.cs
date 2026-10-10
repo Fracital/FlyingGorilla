@@ -1305,5 +1305,12 @@ public sealed partial class RankedApi
 		// never counts and the player has no idea why.
 		Debug.LogWarning("GorillaEye run rejected: " + reason);
 		if (Application.isPlaying) PopupUI.ShowToast("Run not counted: " + reason);
+		// The server detected a death the client's physics did not render. Driving the
+		// real death now stops the player pouring ticks into a run that will not count.
+		if (reason == "death_detected" && Application.isPlaying && GamePlayManager.Instance != null &&
+			(GamePlayManager.CurrentState == GameState.PlayingLevelMode || GamePlayManager.CurrentState == GameState.PlayingEndless))
+		{
+			GamePlayManager.Instance.GameOver();
+		}
 	}
 }

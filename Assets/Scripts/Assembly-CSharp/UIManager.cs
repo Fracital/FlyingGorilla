@@ -152,7 +152,19 @@ public class UIManager : MonoBehaviour
 			{
 				return;
 			}
-			GamePlayManager.SetNextRandomLevel();
+			// Respect the mode toggle: SetNextRandomLevel always forces level mode and
+			// would override an endless selection. Mirror the visible primary button.
+			MainButtonsView buttons = FindAnyObjectByType<MainButtonsView>();
+			bool levelMode = buttons == null || buttons.gameModeSwitch == null ||
+				buttons.gameModeSwitch.toggleSwitch == null || buttons.gameModeSwitch.toggleSwitch.isRight;
+			if (levelMode)
+			{
+				GamePlayManager.SetNextRandomLevel();
+			}
+			else
+			{
+				GamePlayManager.SetStageLevel(0);
+			}
 			PrepareLevel();
 		}
 	}
