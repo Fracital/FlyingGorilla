@@ -5,11 +5,11 @@
 > **A lost game, brought back to flight.**
 > A decompiled Unity client, rebuilt by hand, with a new backend of its own.
 
-Flying Gorilla v3.10.0 (`com.Pinbit.FlyingGorilla`) was an IL2CPP Android title whose source no longer exists. This repository is the recovered project: an AssetRipper export of the shipped APK, opened in Unity 6000.5.10f1, with method bodies reimplemented against the original serialized scenes, plus a self-contained Go service that replaces the retired PlayFab/Firebase backend.
+Flying Gorilla v3.10.0 (`com.Pinbit.FlyingGorilla`) was an IL2CPP Android title whose source no longer exists. This repository is the recovered project: an AssetRipper export of the shipped APK, opened in Unity 6000.6.0f1, with method bodies reimplemented against the original serialized scenes, plus a self-contained Go service that replaces the retired PlayFab/Firebase backend.
 
 |                 |                                                             |
 | --------------- | ----------------------------------------------------------- |
-| **Client**      | Unity `6000.5.10f1`, URP 17.5, WebGL (Brotli, PWA template) |
+| **Client**      | Unity `6000.6.0f1`, URP 17.6, WebGL (Brotli, PWA template) |
 | **Backend**     | Go `net/http` + bbolt, no external services (`server/`)     |
 | **Live game**   | `https://pages.eli.gift/fg/` with API at `/fg/api/`          |
 | **Branch**      | `v3.10.0-anticheat` (the live game)                          |

@@ -9,7 +9,7 @@ touching anything; `PLAN.md` holds the longer-form recovery narrative.
 
 `recovery_v310_project/ExportedProject` is an **AssetRipper export of the Flying
 Gorilla v3.10.0 IL2CPP Android APK** (`com.Pinbit.FlyingGorilla`), opened in
-**Unity 6000.5.10f1** and repaired into a working, buildable game.
+**Unity 6000.6.0f1** and repaired into a working, buildable game.
 
 Because the APK was IL2CPP (C# -> C++ -> native ARM), **no managed method bodies
 survived the rip**. What survived, and what the project is built on:
@@ -52,8 +52,8 @@ ExportedProject/
 ├── remote_config_data          Dumped Firebase Remote Config defaults (binary + JSON)
 ├── docs/title.png              Repository banner
 ├── Assets/                     Unity project (see below)
-├── Packages/manifest.json      URP 17.5.0, ugui 2.5.0, Addressables 2.9.1, Localization, IAP
-├── ProjectSettings/            Editor 6000.5.10f1; build settings, player settings
+├── Packages/manifest.json      URP 17.6.0, ugui 2.6.0, Addressables 2.11.2, Localization, IAP
+├── ProjectSettings/            Editor 6000.6.0f1; build settings, player settings
 ├── server/                     Go backend + build/deploy/publish tooling
 ├── build/outputs/              Local build logs (gitignored)
 ├── Data/, Library/, Logs/, UserSettings/, .utmp/   Generated; never commit
@@ -200,8 +200,8 @@ packages, DLLs or render settings.
 | Area | Repair |
 | --- | --- |
 | Mathematics / Burst | Removed ripped `Unity.Mathematics.dll`, `Unity.Burst*.dll`; engine/packages supply them (~1278 CS0433 resolved) |
-| URP | Added `com.unity.render-pipelines.universal@17.5.0`, removed ripped URP12 DLLs, created and assigned `Assets/Settings/URP17_*` (fixed black screen) |
-| UGUI / TMP | Added `com.unity.ugui@2.5.0`, removed ripped `UnityEngine.UI.dll` and `Unity.TextMeshPro.dll` |
+| URP | Added `com.unity.render-pipelines.universal` (now 17.6.0), removed ripped URP12 DLLs, created and assigned `Assets/Settings/URP17_*` (fixed black screen) |
+| UGUI / TMP | Added `com.unity.ugui` (now 2.6.0), removed ripped `UnityEngine.UI.dll` and `Unity.TextMeshPro.dll` |
 | UI GUIDs | `remap_ui_guids.py` remapped 1742 script refs across 46 scenes/prefabs/assets; missing components in Title 1165 -> 5 |
 | `EM_GIFRecorderPass.cs` | Dropped URP12-only `override` on `Configure`/`Execute` |
 | `UIView.cs` | Real implementation (DOTween show/hide, `hideOnAwake`); base class for every `*View` |
@@ -289,7 +289,7 @@ bash server/deploy/build-webgl.sh
 ```
 
 - Close the Unity editor first — batchmode cannot take `Temp/UnityLockfile`.
-- Defaults: `UNITY_VERSION=6000.5.10f1`, `OUTPUT_DIR=~/Downloads/gorillagame/meal/meal`,
+- Defaults: `UNITY_VERSION=6000.6.0f1`, `OUTPUT_DIR=~/Downloads/gorillagame/meal/meal`,
   log `/tmp/fg-webgl-build.log`. The script wipes `OUTPUT_DIR` first so deleted
   assets cannot survive into a publish.
 - **The output folder must be named `meal`.** WebGL names its artifacts after the
@@ -415,8 +415,8 @@ Loot config installation is likewise opt-in and separately authorized: place
 | Item | Path |
 | --- | --- |
 | Project | `/home/user/src/Flying_Gorilla/recovery_v310_project/ExportedProject` |
-| Unity editor | `/home/user/Unity/Hub/Editor/6000.5.10f1/Editor/Unity` |
-| Built-in packages (GUIDs/versions) | `/home/user/Unity/Hub/Editor/6000.5.10f1/Editor/Data/Resources/PackageManager/BuiltInPackages/` |
+| Unity editor | `/home/user/Unity/Hub/Editor/6000.6.0f1/Editor/Unity` |
+| Built-in packages (GUIDs/versions) | `/home/user/Unity/Hub/Editor/6000.6.0f1/Editor/Data/Resources/PackageManager/BuiltInPackages/` |
 | IL2CPP dump (27 MB) | `/home/user/src/Flying_Gorilla/recovery/il2cppdumper/dump.cs` |
 | DummyDll signatures | `/home/user/src/Flying_Gorilla/recovery/il2cppdumper/DummyDll/` |
 | Native libs / metadata | `recovery/lib/arm64-v8a/libil2cpp.so`, `recovery/assets/bin/Data/Managed/Metadata/global-metadata.dat` |

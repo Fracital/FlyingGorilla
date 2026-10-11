@@ -26,27 +26,30 @@ public class GameOverView : UIView
 	public void ShowGameOver()
 	{
 		int version = ++rankingRequestVersion;
-		if (GamePlayManager.StageLevel != 0)
+		int stageLevel = GamePlayManager.StageLevel;
+		if (stageLevel != 0)
 		{
 			gameOverScoreText.text = LocalizationSafe.Get(failed);
 			gameOverBestScoreText.text = "";
 			congratuateText.SetActive(false);
-			return;
 		}
-		gameOverScoreText.text = Score.GetScoreString();
-		gameOverBestScoreText.text = string.Format("BEST:{0:f0}", Score.BestScore);
-		bool flag = Score.IsBestScore();
-		congratuateText.SetActive(flag);
-		if (flag)
+		else
 		{
-			PopupUI.ShowToast(LocalizationSafe.Get(congratulationMessage) + "! Best Score!");
+			gameOverScoreText.text = Score.GetScoreString();
+			gameOverBestScoreText.text = string.Format("BEST:{0:f0}", Score.BestScore);
+			bool flag = Score.IsBestScore();
+			congratuateText.SetActive(flag);
+			if (flag)
+			{
+				PopupUI.ShowToast(LocalizationSafe.Get(congratulationMessage) + "! Best Score!");
+			}
 		}
 		rankingText.text = "—";
-		PlayFabLeaderboard.GetEndlessPlayerRanking(x =>
+		PlayFabLeaderboard.FetchPlayerRanking(x =>
 		{
 			if (this && gameObject.activeInHierarchy && version == rankingRequestVersion
-				&& GamePlayManager.StageLevel == 0 && GamePlayManager.CurrentState == GameState.GameOver)
+				&& GamePlayManager.StageLevel == stageLevel && GamePlayManager.CurrentState == GameState.GameOver)
 				rankingText.text = x == null ? "—" : (x.Position + 1).ToString();
-		});
+		}, stageLevel == 0 ? "EndlessModeScore" : "LevelMode");
 	}
 }

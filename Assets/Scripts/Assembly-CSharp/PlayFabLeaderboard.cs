@@ -66,6 +66,11 @@ public class PlayFabLeaderboard : MonoBehaviour
 		});
 	}
 
+	public static string SelectedModeBoard()
+	{
+		return GamePlayManager.IsEndlessSelected ? "EndlessModeScore" : "LevelMode";
+	}
+
 	public static void GetEndlessModeLeaderBoard(Action<GetLeaderboardResult> callback)
 	{
 		FetchLeaderboard(callback, "EndlessModeScore");

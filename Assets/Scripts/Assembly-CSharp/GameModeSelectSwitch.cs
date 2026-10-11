@@ -14,14 +14,10 @@ public class GameModeSelectSwitch : MonoBehaviour
 		toggleSwitch.onToggleChanged.AddListener(delegate(int r)
 		{
 			ChangeGameMode(r == 1);
-			if (r != 0)
-			{
-				ranking.SetActive(false);
-			}
-			else
-			{
-				ranking.SetActive(GameController.CurrentState == MainState.Title);
-			}
+			ranking.SetActive(GameController.CurrentState == MainState.Title);
+			RankingText rankingText = ranking.GetComponentInChildren<RankingText>(true);
+			// Before login the PlayFabAuth hook refreshes it; fetching here would race account setup.
+			if (rankingText != null && RankedApi.Instance != null && RankedApi.Instance.CurrentPlayer != null) rankingText.UpdateRankingText();
 		});
 		toggleSwitch.SetToggle(PlayerPrefs.GetInt("SelectBoxGameMode", 1) == 1, 1f);
 	}

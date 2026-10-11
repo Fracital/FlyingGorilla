@@ -50,6 +50,11 @@ public class LeaderboardUiManager : MonoBehaviour
 		ShowLeaderboard(string.Format("EndlessModeScore{0}", Inventory.PlayerRank));
 	}
 
+	public void ShowSelectedModeLeaderboard()
+	{
+		ShowLeaderboard(PlayFabLeaderboard.SelectedModeBoard());
+	}
+
 	public void ShowLeaderboard(string leaderboardName)
 	{
 		if (!uiView)

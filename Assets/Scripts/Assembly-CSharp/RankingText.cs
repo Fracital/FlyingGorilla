@@ -6,12 +6,16 @@ public class RankingText : MonoBehaviour
 {
 	public Text text;
 
+	private int requestVersion;
+
 	public void UpdateRankingText()
 	{
-		PlayFabLeaderboard.GetEndlessPlayerRanking(delegate(PlayerLeaderboardEntry x)
+		int version = ++requestVersion;
+		if (text != null) text.text = "—";
+		PlayFabLeaderboard.FetchPlayerRanking(delegate(PlayerLeaderboardEntry x)
 		{
-			if (!this || text == null) return;
+			if (!this || text == null || version != requestVersion) return;
 			text.text = x == null ? "—" : string.Format("#{0}", x.Position + 1);
-		});
+		}, PlayFabLeaderboard.SelectedModeBoard());
 	}
 }

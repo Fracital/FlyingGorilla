@@ -3,8 +3,8 @@
 ## Environment & key paths (for a fresh session)
 
 - **Project (work here):** `/home/user/src/Flying_Gorilla/recovery_v310_project/ExportedProject`
-- **Editor:** Unity `6000.5.10f1` at `/home/user/Unity/Hub/Editor/6000.5.10f1/Editor/Unity` (launched via Unity Hub; an instance is normally already running with the project open).
-- **Editor bundled packages (for GUIDs/versions):** `/home/user/Unity/Hub/Editor/6000.5.10f1/Editor/Data/Resources/PackageManager/BuiltInPackages/` (contains `com.unity.ugui@2.5.0`, `com.unity.render-pipelines.universal@17.5.0`, etc.)
+- **Editor:** Unity `6000.6.0f1` at `/home/user/Unity/Hub/Editor/6000.6.0f1/Editor/Unity` (launched via Unity Hub; an instance is normally already running with the project open).
+- **Editor bundled packages (for GUIDs/versions):** `/home/user/Unity/Hub/Editor/6000.6.0f1/Editor/Data/Resources/PackageManager/BuiltInPackages/` (contains `com.unity.ugui@2.6.0`, `com.unity.render-pipelines.universal@17.6.0`, etc.)
 - **IL2CPP dump (signatures reference, 27 MB):** `/home/user/src/Flying_Gorilla/recovery/il2cppdumper/dump.cs`; DummyDll signatures: `/home/user/src/Flying_Gorilla/recovery/il2cppdumper/DummyDll/`
 - **Native libs / metadata (proof it's IL2CPP):** `recovery/lib/arm64-v8a/libil2cpp.so`, `recovery/assets/bin/Data/Managed/Metadata/global-metadata.dat`
 - **Main project (DIFFERENT VERSION — logic reference ONLY, do NOT drop-in):** `/home/user/src/Flying_Gorilla/Assets/Scripts` (184 real scripts), `/home/user/src/Flying_Gorilla/Assets/ScriptableObjects` (121 assets)
@@ -37,7 +37,7 @@ ls -la --time-style=+%H:%M:%S Library/ScriptAssemblies/Assembly-CSharp.dll    # 
 
 ## Context
 
-`recovery_v310_project/ExportedProject` is an **AssetRipper export** of the Flying Gorilla v3.10 **IL2CPP** Android APK, opened in **Unity 6000.5.10f1**.
+`recovery_v310_project/ExportedProject` is an **AssetRipper export** of the Flying Gorilla v3.10 **IL2CPP** Android APK, opened in **Unity 6000.6.0f1**.
 
 Because the APK is IL2CPP (C# → C++ → native ARM), **no managed method bodies survive**. AssetRipper/Il2CppDumper/Cpp2IL recover only:
 - Type definitions, class hierarchies, field layouts, method **signatures**
@@ -48,8 +48,8 @@ Every C# method body in `Assets/Scripts/Assembly-CSharp/` (556 files) is an **em
 ## What is already fixed (infra — committed at `v1` / 052536c)
 
 - **Mathematics/Burst**: removed ripped `Unity.Mathematics.dll` + `Unity.Burst*.dll` (engine/package provide them). 1278 CS0433 gone.
-- **URP**: added `com.unity.render-pipelines.universal@17.5.0`; removed ripped URP12 DLLs; created + assigned `Assets/Settings/URP17_PipelineAsset.asset` + `URP17_Renderer.asset`. Black screen fixed.
-- **UGUI/TMP**: added `com.unity.ugui@2.5.0` (built-in, supplies UnityEngine.UI + TextMeshPro); removed ripped `UnityEngine.UI.dll` + `Unity.TextMeshPro.dll`.
+- **URP**: added `com.unity.render-pipelines.universal` (now 17.6.0); removed ripped URP12 DLLs; created + assigned `Assets/Settings/URP17_PipelineAsset.asset` + `URP17_Renderer.asset`. Black screen fixed.
+- **UGUI/TMP**: added `com.unity.ugui` (now 2.6.0; built-in, supplies UnityEngine.UI + TextMeshPro); removed ripped `UnityEngine.UI.dll` + `Unity.TextMeshPro.dll`.
 - **UI GUID remap** (`remap_ui_guids.py`): remapped 1742 UI/TMP script refs across 46 scenes/prefabs/assets from ripped-DLL GUIDs → ugui package script GUIDs. Missing components in Title scene: 1165 → 5 (5 = non-critical DebugUIPanel types). UI graphics visible: 0 → 805/808.
 - **EM_GIFRecorderPass.cs**: removed URP12-only `override` on Configure/Execute.
 - **UIView.cs**: implemented real body (hideOnAwake hides views on Awake; DOTween show/hide). This is the base class for all views.

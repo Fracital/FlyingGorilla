@@ -2,7 +2,7 @@
 set -euo pipefail
 
 PROJECT_DIR="${PROJECT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
-UNITY_VERSION="${UNITY_VERSION:-6000.5.10f1}"
+UNITY_VERSION="${UNITY_VERSION:-6000.6.0f1}"
 UNITY_BIN="${UNITY_BIN:-$HOME/Unity/Hub/Editor/$UNITY_VERSION/Editor/Unity}"
 OUTPUT_DIR="${OUTPUT_DIR:-$HOME/Downloads/gorillagame/meal/meal}"
 LOG_FILE="${LOG_FILE:-/tmp/fg-webgl-build.log}"

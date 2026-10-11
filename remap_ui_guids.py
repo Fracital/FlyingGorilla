@@ -5,7 +5,7 @@ import os, re, struct, subprocess, sys
 
 RIPPED_UI = "d3e719b59ab71ba3f6b398058c866280"
 RIPPED_TMP = "67dfb1fdfb2b407222eda8e23ac8b724"
-UGUI = "/home/user/Unity/Hub/Editor/6000.5.10f1/Editor/Data/Resources/PackageManager/BuiltInPackages/com.unity.ugui/Runtime"
+UGUI = "/home/user/Unity/Hub/Editor/6000.6.0f1/Editor/Data/Resources/PackageManager/BuiltInPackages/com.unity.ugui/Runtime"
 
 def md4(msg: bytes) -> bytes:
     def lrot(x, n): return ((x << n) | (x >> (32 - n))) & 0xffffffff
