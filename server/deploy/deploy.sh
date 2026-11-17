@@ -1,7 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-target_host="${TARGET_HOST:-giftshop}"
+# fg is CT 206 on divide (172.16.5.206, ssh alias "fg" with ProxyJump root@91.199.82.174); giftshop retired 2026-11-17.
+target_host="${TARGET_HOST:-fg}"
 target_dir="${TARGET_DIR:-/opt/fg-api}"
 config_dir="${CONFIG_DIR:-/etc/fg-api}"
 health_url="${HEALTH_URL:-http://127.0.0.1:8787/readyz}"

@@ -347,7 +347,8 @@ committing.
 ## 8. Deployment boundary
 
 `server/deploy/deploy.sh` builds a Linux binary, streams artifacts over a single
-SSH connection to `giftshop:/opt/fg-api`, cuts over atomically and restarts
+SSH connection to `fg:/opt/fg-api` (CT 206 on divide, 172.16.5.206, reached through
+`root@91.199.82.174`; giftshop was retired on 2026-11-17), cuts over atomically and restarts
 `fg-api.service`.
 
 ### Live topology — one game
@@ -368,9 +369,10 @@ systemd units point at it.
 | Binary | `/opt/fg-api/fg-api` |
 | Environment | `/etc/fg-api/environment` |
 | bbolt/runtime dir | `/var/lib/fg-api/` |
-| PostgreSQL database | `fg_api_beta` |
-| Redis logical database | `1` |
-| Static root | `/var/www/pages.eli.gift/fg/` |
+| Host | `fg` (CT 206, 172.16.5.206); the edge proxies `/fg/api/` and `/fg/socket` to `:8787` |
+| PostgreSQL database | `fg_api_beta` on terp.db (role `fg_api`, TLS verify-full) |
+| Redis logical database | `1` (local Redis on `fg`) |
+| Static root | the edge (CT 201), `/srv/static/pages.eli.gift/fg/`, rsync as `static` (infra `roles/edge_static`) |
 
 The PostgreSQL database owns accounts, progression, economy, inventory, skins,
 slot state, and validated runs; Redis logical database `1` owns sessions and
