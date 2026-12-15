@@ -58,28 +58,105 @@ typedef struct ws_route_entry {
 } ws_route_entry;
 
 static const ws_route_entry WS_ROUTES[] = {
-	{ "config.get", "GET", "/v1/config", false },
-	{ "title.get", "GET", "/v1/title-data", false },
-	{ "auth.anonymous", "POST", "/v2/accounts/anonymous", false },
-	{ "auth.login", "POST", "/v2/auth/login", false },
-	{ "auth.refresh", "POST", "/v2/auth/refresh", false },
-	{ "auth.logout", "POST", "/v2/auth/logout", true },
-	{ "auth.logout_all", "POST", "/v2/auth/logout-all", true },
-	{ "account.get", "GET", "/v2/account", true },
-	{ "account.update", "PATCH", "/v2/account", true },
-	{ "state.get", "GET", "/v2/me", true },
-	{ "wallet.get", "GET", "/v2/wallet", true },
-	{ "wallet.consume", "POST", "/v2/wallet/consume", true },
-	{ "inventory.get", "GET", "/v2/inventory", true },
-	{ "inventory.consume", "POST", "/v2/inventory/consume", true },
-	{ "inventory.open", "POST", "/v2/inventory/open", true },
-	{ "skins.get", "GET", "/v2/skins", true },
-	{ "skins.select", "POST", "/v2/skins/select", true },
-	{ "leaderboard.get", "GET", "/v2/leaderboard", false },
-	{ "leaderboard.self", "GET", "/v2/leaderboard/me", true },
-	{ "run.start", "POST", "/v2/runs/start", true },
+	{ "config.get",             "GET",    "/v1/config",                false },
+	{ "title.get",              "GET",    "/v1/title-data",            false },
+	{ "auth.anonymous",         "POST",   "/v2/accounts/anonymous",    false },
+	{ "auth.login",             "POST",   "/v2/auth/login",            false },
+	{ "auth.passkey.begin",     "POST",   "/v2/auth/passkey/begin",    false },
+	{ "auth.passkey",           "POST",   "/v2/auth/passkey",          false },
+	{ "auth.refresh",           "POST",   "/v2/auth/refresh",          false },
+	{ "auth.logout",            "POST",   "/v2/auth/logout",           true  },
+	{ "auth.logout_all",        "POST",   "/v2/auth/logout-all",       true  },
+	{ "account.get",            "GET",    "/v2/account",               true  },
+	{ "account.update",         "PATCH",  "/v2/account",               true  },
+	{ "account.delete",         "DELETE", "/v2/account",               true  },
+	{ "account.username",       "PATCH",  "/v2/account/username",      true  },
+	{ "account.claim",          "POST",   "/v2/account/claim",         true  },
+	{ "account.password",       "POST",   "/v2/account/password",      true  },
+	{ "account.passkey.begin",  "POST",   "/v2/account/passkeys/begin",  true  },
+	{ "account.passkey.finish", "POST",   "/v2/account/passkeys/finish", true  },
+	{ "account.passkeys",       "GET",    "/v2/account/passkeys",      true  },
+	{ "account.link_device",    "POST",   "/v2/account/link-device",   true  },
+	{ "account.sessions",       "GET",    "/v2/account/sessions",      true  },
+	{ "state.get",              "GET",    "/v2/me",                    true  },
+	{ "wallet.get",             "GET",    "/v2/wallet",                true  },
+	{ "wallet.consume",         "POST",   "/v2/wallet/consume",        true  },
+	{ "wallet.banana_value",    "POST",   "/v2/wallet/banana-value",   true  },
+	{ "inventory.get",          "GET",    "/v2/inventory",             true  },
+	{ "inventory.consume",      "POST",   "/v2/inventory/consume",     true  },
+	{ "inventory.open",         "POST",   "/v2/inventory/open",        true  },
+	{ "skins.get",              "GET",    "/v2/skins",                 true  },
+	{ "skins.select",           "POST",   "/v2/skins/select",          true  },
+	{ "skins.claim",            "POST",   "/v2/skins/claim",           true  },
+	{ "skins.upgrade",          "POST",   "/v2/skins/upgrade",         true  },
+	{ "gatcha.draw",            "POST",   "/v2/gatcha/draw",           true  },
+	{ "slot.spin",              "POST",   "/v2/slot/spin",             true  },
+	{ "slot.chest",             "POST",   "/v2/slot/chest",            true  },
+	{ "stats.endless",          "POST",   "/v2/socket/stats/endless",  true  },
+	{ "stats.slot",             "POST",   "/v2/socket/stats/slot",     true  },
+	{ "run.bananas",            "POST",   "/v2/runs/bananas",          true  },
+	{ "leaderboard.get",        "GET",    "/v2/leaderboard",           false },
+	{ "leaderboard.self",       "GET",    "/v2/leaderboard/me",        true  },
+	{ "run.start",              "POST",   "/v2/runs/start",            true  },
 	{ NULL, NULL, NULL, false }
 };
+
+typedef struct ws_query_builder {
+	fg_strbuf sb;
+	bool has_mode;
+} ws_query_builder;
+
+static void url_append_escaped(fg_strbuf *sb, const char *s, size_t n) {
+	static const char HEX[17] = "0123456789ABCDEF";
+	for (size_t i = 0; i < n; i++) {
+		unsigned char c = (unsigned char)s[i];
+		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+		    (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') {
+			fg_sb_append_n(sb, (const char *)&c, 1);
+		} else {
+			char esc[3] = { '%', HEX[(c >> 4) & 0x0Fu], HEX[c & 0x0Fu] };
+			fg_sb_append_n(sb, esc, 3);
+		}
+	}
+}
+
+static int ws_query_iter_cb(const char *key, size_t klen, const char *val, size_t vlen, void *ud) {
+	ws_query_builder *qb = (ws_query_builder *)ud;
+	if (vlen == 0 || val[0] == '{' || val[0] == '[' || (vlen == 4 && memcmp(val, "null", 4) == 0)) {
+		return -1;
+	}
+	char vbuf[256];
+	size_t vout_len = 0;
+	if (val[0] == '"') {
+		if (fg_json_unquote_string(val, vlen, vbuf, sizeof(vbuf)) != 0) return -1;
+		vout_len = strlen(vbuf);
+	} else {
+		if (vlen >= sizeof(vbuf)) return -1;
+		memcpy(vbuf, val, vlen);
+		vbuf[vlen] = '\0';
+		vout_len = vlen;
+	}
+	if (klen == 4 && memcmp(key, "mode", 4) == 0 && vout_len > 0) qb->has_mode = true;
+	if (qb->sb.len > 0) fg_sb_append_n(&qb->sb, "&", 1);
+	url_append_escaped(&qb->sb, key, klen);
+	fg_sb_append_n(&qb->sb, "=", 1);
+	url_append_escaped(&qb->sb, vbuf, vout_len);
+	return qb->sb.oom ? -1 : 0;
+}
+
+static bool is_playing_elsewhere(fg_ctx *ctx, const char *account_id, uint64_t conn_id) {
+	if (!account_id || !*account_id) return false;
+	pthread_mutex_lock(&ctx->ws_mu);
+	bool elsewhere = false;
+	for (size_t i = 0; i < FG_MAX_WS_PEERS; i++) {
+		if (ctx->locks[i].in_use && strcmp(ctx->locks[i].account_id, account_id) == 0) {
+			elsewhere = (ctx->locks[i].conn_id != conn_id);
+			break;
+		}
+	}
+	pthread_mutex_unlock(&ctx->ws_mu);
+	return elsewhere;
+}
 
 static int send_ws_reply(fg_ws_conn *conn, bool is_v2, uint32_t seq, const char *id_str,
                          bool ok, const char *body_json, const char *err_code, const char *err_msg) {
@@ -365,7 +442,7 @@ int fg_on_ws(fg_ctx *ctx, fg_ws_conn *conn, const fg_ws_frame *frame) {
 	}
 
 	const char *method = NULL;
-	char route_path[256] = "";
+	char route_path[512] = "";
 	bool needs_auth = false;
 
 	if (strcmp(op, "run.segment") == 0) {
@@ -378,6 +455,26 @@ int fg_on_ws(fg_ctx *ctx, fg_ws_conn *conn, const fg_ws_frame *frame) {
 			return 1;
 		}
 		snprintf(route_path, sizeof(route_path), "/v2/runs/%s/segments", run_id);
+	} else if (strcmp(op, "account.session.revoke") == 0) {
+		method = "DELETE";
+		needs_auth = true;
+		char sid[96] = "";
+		if (fg_json_get_string(body_raw, body_len, "session_id", sid, sizeof(sid)) != 0 ||
+		    !sid[0] || strchr(sid, '/') != NULL) {
+			send_ws_reply(conn, is_v2, seq, id_str, false, NULL, "invalid_request", "session_id is required");
+			return 1;
+		}
+		snprintf(route_path, sizeof(route_path), "/v2/account/sessions/%s", sid);
+	} else if (strcmp(op, "account.passkey.rename") == 0 || strcmp(op, "account.passkey.delete") == 0) {
+		method = (strcmp(op, "account.passkey.rename") == 0) ? "PATCH" : "DELETE";
+		needs_auth = true;
+		char cid[320] = "";
+		if (fg_json_get_string(body_raw, body_len, "credential_id", cid, sizeof(cid)) != 0 ||
+		    !cid[0] || strchr(cid, '/') != NULL) {
+			send_ws_reply(conn, is_v2, seq, id_str, false, NULL, "invalid_request", "credential_id is required");
+			return 1;
+		}
+		snprintf(route_path, sizeof(route_path), "/v2/account/passkeys/%s", cid);
 	} else {
 		for (size_t i = 0; WS_ROUTES[i].op; i++) {
 			if (strcmp(WS_ROUTES[i].op, op) == 0) {
@@ -403,22 +500,51 @@ int fg_on_ws(fg_ctx *ctx, fg_ws_conn *conn, const fg_ws_frame *frame) {
 		return 1;
 	}
 
-	fg_http_header hdrs[1] = { { "Content-Type", "application/json" } };
+	ws_query_builder qb;
+	fg_sb_init(&qb.sb, 128);
+	qb.has_mode = false;
+	const uint8_t *http_body = (const uint8_t *)body_raw;
+	size_t http_body_len = body_len;
+
+	if (strcmp(method, "GET") == 0) {
+		if (body_len > 0 && fg_json_iter_object(body_raw, body_len, ws_query_iter_cb, &qb) != 0) {
+			fg_sb_free(&qb.sb);
+			send_ws_reply(conn, is_v2, seq, id_str, false, NULL, "invalid_request",
+			              "GET command values must be scalar");
+			return 1;
+		}
+		if (strncmp(route_path, "/v2/leaderboard", 15) == 0 && !qb.has_mode) {
+			if (qb.sb.len > 0) fg_sb_append(&qb.sb, "&");
+			fg_sb_append(&qb.sb, "mode=level");
+		}
+		http_body = NULL;
+		http_body_len = 0;
+	}
+
+	fg_http_header hdrs[2] = {
+		{ "Content-Type", "application/json" },
+		{ "X-FG-Socket-Playing-Elsewhere", "1" },
+	};
+	size_t hcount = 1;
+	if (has_verified && is_playing_elsewhere(ctx, verified.account_id, conn->conn_id)) {
+		hcount = 2;
+	}
 	fg_http_req hreq = {
 		.method = method,
 		.path = route_path,
-		.query = "",
+		.query = qb.sb.data ? qb.sb.data : "",
 		.host = "socket",
 		.client_ip = cip,
 		.headers = hdrs,
-		.header_count = 1,
-		.body = (const uint8_t *)body_raw,
-		.body_len = body_len,
+		.header_count = hcount,
+		.body = http_body,
+		.body_len = http_body_len,
 	};
 	fg_http_resp hresp;
 	fg_http_resp_init(&hresp);
 	// Pass pre_verified principal to avoid redundant HMAC + Redis revocation RTT!
 	fg_on_http_internal(ctx, &hreq, &hresp, true, has_verified ? &verified : NULL);
+	fg_sb_free(&qb.sb);
 
 	bool settled_seg = false;
 	if (strcmp(op, "run.segment") == 0 && hresp.body && hresp.body_len > 0) {

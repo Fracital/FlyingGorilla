@@ -53,6 +53,16 @@ if(FG_USE_LIBPQ)
   endif()
 endif()
 
+set(FG_CRYPTO_LIBS "")
+find_package(OpenSSL QUIET)
+if(OpenSSL_FOUND)
+  set(FG_CRYPTO_LIBS OpenSSL::Crypto)
+  target_compile_definitions(fg_flags INTERFACE FG_HAVE_OPENSSL=1)
+  message(STATUS "flyinggorilla: OpenSSL libcrypto enabled (${OPENSSL_VERSION})")
+else()
+  message(STATUS "flyinggorilla: OpenSSL not found; Argon2id/WebAuthn verification disabled")
+endif()
+
 set(FG_CORE_SOURCES
   src/c/crypto.c
   src/c/fgrand.c
@@ -63,6 +73,8 @@ set(FG_CORE_SOURCES
   src/c/gorillaeye.c
   src/c/loot.c
   src/c/auth.c
+  src/c/fg_accounts.c
+  src/c/fg_economy.c
   src/c/fg_api.c
   src/c/fg_ws.c
 )
@@ -83,7 +95,7 @@ target_include_directories(flyinggorilla
 if(FG_HAS_HW_APP)
   target_include_directories(flyinggorilla PUBLIC "${HOLYWISP_DIR}/include")
 endif()
-target_link_libraries(flyinggorilla PUBLIC fg_flags Threads::Threads m ${FG_PG_LIBS})
+target_link_libraries(flyinggorilla PUBLIC fg_flags Threads::Threads m ${FG_PG_LIBS} ${FG_CRYPTO_LIBS} ${CMAKE_DL_LIBS})
 
 # Dynamic module target (`libhw_flyinggorilla.so`) loaded by holyWisp's `use flyinggorilla;` via dlopen().
 if(FG_HAS_HW_APP)
@@ -93,7 +105,7 @@ if(FG_HAS_HW_APP)
     PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/include "${HOLYWISP_DIR}/include"
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/c ${FG_PG_INCS}
   )
-  target_link_libraries(hw_flyinggorilla PRIVATE fg_flags Threads::Threads m ${FG_PG_LIBS})
+  target_link_libraries(hw_flyinggorilla PRIVATE fg_flags Threads::Threads m ${FG_PG_LIBS} ${FG_CRYPTO_LIBS} ${CMAKE_DL_LIBS})
 endif()
 
 add_executable(fg-standalone src/c/main.c)
@@ -105,6 +117,7 @@ if(FG_BUILD_TESTS)
   set(FG_TESTS
     test_fgrand_sim
     test_auth_loot_rate
+    test_fg_parity
   )
 
   foreach(t ${FG_TESTS})

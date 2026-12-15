@@ -25,19 +25,79 @@ int fg_hex_decode(const char *hex, uint8_t *out, size_t max_out, size_t *out_len
 int fg_random_bytes(uint8_t *out, size_t len);
 int fg_uuid_v4(char out[37]);
 int fg_valid_id(const char *s, size_t max_len);
+int fg_valid_uuid(const char *s);
 
 size_t fg_b64_std_raw_encode(const uint8_t *in, size_t len, char *out, size_t out_cap);
 int fg_b64_std_raw_decode(const char *in, size_t len, uint8_t *out, size_t out_cap, size_t *out_len);
 size_t fg_b64_url_raw_encode(const uint8_t *in, size_t len, char *out, size_t out_cap);
 int fg_b64_url_raw_decode(const char *in, size_t len, uint8_t *out, size_t out_cap, size_t *out_len);
 
+// Growable string builder (crypto.c)
+typedef struct fg_strbuf {
+	char *data;
+	size_t len;
+	size_t cap;
+	int oom;
+} fg_strbuf;
+
+void fg_sb_init(fg_strbuf *sb, size_t initial_cap);
+void fg_sb_free(fg_strbuf *sb);
+int fg_sb_append_n(fg_strbuf *sb, const char *s, size_t n);
+int fg_sb_append(fg_strbuf *sb, const char *s);
+int fg_sb_appendf(fg_strbuf *sb, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+int fg_sb_append_json_str(fg_strbuf *sb, const char *s);
+
 // Minimal strict JSON helpers (crypto.c)
+typedef int (*fg_json_iter_cb)(const char *key, size_t key_len, const char *val, size_t val_len, void *ud);
+int fg_json_iter_object(const char *json, size_t len, fg_json_iter_cb cb, void *ud);
 int fg_json_get_string(const char *json, size_t len, const char *key, char *out, size_t out_cap);
 int fg_json_get_int64(const char *json, size_t len, const char *key, int64_t *out);
 int fg_json_get_double(const char *json, size_t len, const char *key, double *out);
 int fg_json_get_bool(const char *json, size_t len, const char *key, bool *out);
 int fg_json_get_raw(const char *json, size_t len, const char *key, const char **val_out, size_t *val_len_out);
+int fg_json_unquote_string(const char *val, size_t vlen, char *out, size_t out_cap);
 size_t fg_json_escape(const char *in, char *out, size_t out_cap);
+
+// Password, username, Argon2id & WebAuthn/COSE verification (crypto.c)
+typedef struct fg_argon2_params {
+	uint32_t time;
+	uint32_t memory_kib;
+	uint8_t threads;
+	uint32_t key_len;
+	uint32_t salt_len;
+} fg_argon2_params;
+
+int fg_username_normalize(const char *in, char out[32]);
+int fg_password_validate(const char *pw, char *err_msg, size_t err_cap);
+int fg_argon2id_hash(const char *pw, const fg_argon2_params *params, char *out, size_t out_cap);
+int fg_argon2id_verify(const char *pw, const char *phc, const fg_argon2_params *cur, bool *rehash_out);
+void fg_argon2id_dummy(const char *pw, const fg_argon2_params *params);
+
+typedef struct fg_passkey_config {
+	bool enabled;
+	char rp_id[256];
+	char display_name[128];
+	char origins[8][256];
+	size_t origin_count;
+} fg_passkey_config;
+
+typedef struct fg_webauthn_att_out {
+	uint8_t cred_id[256];
+	size_t cred_id_len;
+	uint8_t cose_key[512];
+	size_t cose_key_len;
+	uint8_t aaguid[16];
+	uint32_t sign_count;
+	char fmt[32];
+} fg_webauthn_att_out;
+
+int fg_webauthn_verify_attestation(const fg_passkey_config *cfg, const char *expected_challenge,
+                                   const char *client_data_b64u, const char *att_obj_b64u,
+                                   fg_webauthn_att_out *out, char *err_msg, size_t err_cap);
+int fg_webauthn_verify_assertion(const fg_passkey_config *cfg, const char *expected_challenge,
+                                 const char *client_data_b64u, const char *auth_data_b64u,
+                                 const char *sig_b64u, const uint8_t *cose_key, size_t cose_key_len,
+                                 uint32_t *sign_count_out, char *err_msg, size_t err_cap);
 
 // ---- Deterministic PRNG (fgrand.c) -----------------------------------------------------------
 
@@ -392,7 +452,37 @@ typedef struct fg_play_lock {
 	bool in_use;
 } fg_play_lock;
 
+// ---- InfiniCoin & Snapshot types -------------------------------------------------------------
+
+typedef struct fg_bignum {
+	double base;
+	long long k_power;
+} fg_bignum;
+
+typedef struct fg_wallet {
+	fg_bignum gold;
+	fg_bignum diamond;
+	fg_bignum banana;
+} fg_wallet;
+
+typedef struct fg_player_snapshot {
+	char display_name[64];
+	char username[64];
+	bool is_anonymous;
+	int cleared_level;
+	int endless_best;
+	int slot_machine_level;
+	int player_rank;
+	int chest_progress;
+	fg_wallet wallet;
+	int selected_skin_id;
+	int selected_wing_id;
+	int slot_jackpot_remaining;
+} fg_player_snapshot;
+
 // ---- Main context (fg_api.c) -----------------------------------------------------------------
+
+#define FG_ACCT_LOCK_SHARDS 64U
 
 struct fg_ctx {
 	pthread_rwlock_t cfg_lock;
@@ -401,12 +491,15 @@ struct fg_ctx {
 	fg_sim_config *sim;
 	fg_loot_config *loot;
 	fg_token_mgr tokens;
+	fg_argon2_params argon2;
+	fg_passkey_config passkeys;
 	uint8_t run_secret[256];
 	size_t run_secret_len;
 	fg_rate_limiter limiter;
 
 	pthread_mutex_t run_mu; // Serializes in-flight segment state transitions per process
 	pthread_mutex_t ws_mu;
+	pthread_mutex_t acct_mu[FG_ACCT_LOCK_SHARDS];
 	fg_ws_peer peers[FG_MAX_WS_PEERS];
 	fg_play_lock locks[FG_MAX_WS_PEERS];
 
@@ -429,5 +522,47 @@ uint64_t fg_now_ms(const fg_ctx *ctx);
 int64_t fg_wall_sec(const fg_ctx *ctx);
 int fg_on_http_internal(fg_ctx *ctx, const fg_http_req *req, fg_http_resp *resp,
                         bool from_socket, const fg_principal *pre_verified);
+
+// Shared HTTP/PG/snapshot helpers (fg_api.c)
+int fg_write_err(fg_http_resp *resp, int status, const char *code, const char *msg);
+const char *fg_get_header(const fg_http_req *req, const char *name);
+void fg_acct_lock(fg_ctx *ctx, const char *account_id);
+void fg_acct_unlock(fg_ctx *ctx, const char *account_id);
+int fg_pg_exec(fg_ctx *ctx, const char *sql, int nparams, const char *const *params, fg_pg_result *out);
+bool fg_pg_is_unique_violation(const fg_pg_result *res, const char *constraint_hint);
+int fg_device_key_digest_hex(const char *dkey, char hex_out[65]);
+void fg_random_gorilla_name(char *out, size_t cap);
+void fg_load_snapshot(fg_ctx *ctx, const char *acct_id, bool is_anon_hint, fg_player_snapshot *snap);
+int fg_issue_session_tokens(fg_ctx *ctx, const char *acct_id, bool is_anon, const char *user_agent,
+                            const char *cip, char *out_access, size_t access_cap,
+                            char *out_refresh, size_t refresh_cap, int *out_expires_in,
+                            char out_sess_id[37]);
+int fg_emit_account_response(fg_http_resp *resp, const char *acct_id, const char *display_name,
+                             const char *username, bool is_anon, const char *created_at,
+                             const char *access_tok, const char *refresh_plain, int expires_in,
+                             const char *sess_id, bool include_created, bool created, const char *cip);
+
+// InfiniCoin & skins helpers (fg_economy.c)
+bool fg_bignum_valid(fg_bignum v);
+fg_bignum fg_bignum_normalize(fg_bignum v);
+int fg_bignum_cmp(fg_bignum l, fg_bignum r);
+fg_bignum fg_bignum_add(fg_bignum l, fg_bignum r);
+int fg_bignum_sub(fg_bignum l, fg_bignum r, fg_bignum *out);
+fg_bignum fg_bignum_scale(fg_bignum v, double factor);
+fg_bignum fg_gatcha_cost_for_owned(int owned_gorillas);
+void fg_append_skins_sb(fg_ctx *ctx, const char *acct_id, int sel_skin, int sel_wing, fg_strbuf *sb);
+void fg_append_wallet_sb(const fg_wallet *w, fg_strbuf *sb);
+void fg_idempotency_key_hash_hex(const char *key, char hex_out[65]);
+
+// Sub-routers (fg_accounts.c & fg_economy.c)
+// Return 1 if handled, 0 if path did not match.
+int fg_accounts_handle_public(fg_ctx *ctx, const fg_http_req *req, fg_http_resp *resp,
+                              const char *path, const char *cip);
+int fg_accounts_handle_authed(fg_ctx *ctx, const fg_http_req *req, fg_http_resp *resp,
+                              const char *path, const fg_principal *pr, const char *cip);
+int fg_economy_handle_public(fg_ctx *ctx, const fg_http_req *req, fg_http_resp *resp,
+                             const char *path);
+int fg_economy_handle_authed(fg_ctx *ctx, const fg_http_req *req, fg_http_resp *resp,
+                             const char *path, const fg_principal *pr);
 
 #endif
