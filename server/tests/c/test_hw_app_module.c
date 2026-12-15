@@ -213,9 +213,26 @@ static void run_registry_suite(hw_app_registry *reg, host_redis_mock *rm, host_p
 	CHECK(strstr((const char *)resp.body, "198.51.100.42") != NULL, "verified client_ip");
 	CHECK(strstr((const char *)resp.body, "9.9.9.9") == NULL, "must ignore spoofed X-Real-IP");
 
+	const char *tokens_raw = NULL;
+	size_t tokens_len = 0;
+	CHECK_EQ(fg_json_get_raw((const char *)resp.body, resp.body_len, "tokens", &tokens_raw, &tokens_len), 0);
 	char access_token[512] = "";
-	CHECK_EQ(fg_json_get_string((const char *)resp.body, resp.body_len, "access_token",
+	CHECK_EQ(fg_json_get_string(tokens_raw, tokens_len, "access_token",
 	                            access_token, sizeof(access_token)), 0);
+	hw_app_http_resp_free(&resp);
+
+	// 2b. /v1/config array + /v2/me Unity contract shape
+	hw_app_http_req cfgreq = {
+		.method = "GET",
+		.path = "/fg/api/v1/config",
+		.query = "",
+		.host = "fg.fracit.al",
+		.client_ip = "198.51.100.42",
+	};
+	hw_app_http_resp_init(&resp);
+	CHECK_EQ(hw_app_registry_dispatch_http(reg, &cfgreq, &resp), 1);
+	CHECK_EQ(resp.status, 200);
+	CHECK(strstr((const char *)resp.body, "\"values\":[{\"key\":") != NULL, "config values array");
 	hw_app_http_resp_free(&resp);
 
 	// 3. Chest opening via /v2/inventory/open using loaded loot table

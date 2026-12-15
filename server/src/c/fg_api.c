@@ -377,8 +377,180 @@ static const char *strip_mount_prefix(const char *path) {
 }
 
 static const char RECONSTRUCTED_CONFIG_JSON[] =
-	"{\"AdFrequency\":3,\"EndlessModeSpeed\":[25,30,35,40,45,50],"
-	"\"LevelModeSpeed\":[25,30,25,30,40,60],\"SlotPayoutMultiplierBase\":1}";
+	"[{\"key\":\"GameMachineType\",\"value\":\"1\"},"
+	"{\"key\":\"Survey\",\"value\":\"true\"},"
+	"{\"key\":\"AdFrequency\",\"value\":\"2.5\"},"
+	"{\"key\":\"AdScoreDivide\",\"value\":\"100\"},"
+	"{\"key\":\"LevelModeSpeed0\",\"value\":\"25\"},"
+	"{\"key\":\"LevelModeSpeed10\",\"value\":\"30\"},"
+	"{\"key\":\"LevelModeSpeed20\",\"value\":\"25\"},"
+	"{\"key\":\"LevelModeSpeed30\",\"value\":\"30\"},"
+	"{\"key\":\"LevelModeSpeed40\",\"value\":\"40\"},"
+	"{\"key\":\"LevelModeSpeed50\",\"value\":\"60\"},"
+	"{\"key\":\"EndlessModeStartSpeed\",\"value\":\"25\"},"
+	"{\"key\":\"EndlessModeStartSpeedUp\",\"value\":\"0.8\"},"
+	"{\"key\":\"EndlessModeSpeedUp\",\"value\":\"0.8\"},"
+	"{\"key\":\"EndlessModeObstacleInterval\",\"value\":\"14\"},"
+	"{\"key\":\"LevelModeObstacleInterval\",\"value\":\"14\"},"
+	"{\"key\":\"SlotPayoutMultiplierBase\",\"value\":\"0.95\"}]";
+
+typedef struct fg_player_snapshot {
+	char display_name[64];
+	char username[64];
+	bool is_anonymous;
+	int cleared_level;
+	int endless_best;
+	int slot_machine_level;
+	int player_rank;
+	int chest_progress;
+	double gold_base;
+	long long gold_k;
+	double diamond_base;
+	long long diamond_k;
+	double banana_base;
+	long long banana_k;
+	int selected_skin_id;
+	int selected_wing_id;
+} fg_player_snapshot;
+
+static int fg_device_key_digest_hex(const char *dkey, char hex_out[65]) {
+	if (!dkey) return -1;
+	size_t len = strlen(dkey);
+	if (len != 64) return -1;
+	char msg[82] = "fg-api/device/v1:";
+	for (size_t i = 0; i < 64; i++) {
+		char c = dkey[i];
+		if (c >= 'A' && c <= 'F') c = (char)(c - 'A' + 'a');
+		if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return -1;
+		msg[17 + i] = c;
+	}
+	msg[81] = '\0';
+	uint8_t dig[32];
+	fg_sha256((const uint8_t *)msg, 81, dig);
+	fg_hex_encode(dig, 32, hex_out);
+	return 0;
+}
+
+static void fg_random_gorilla_name(char *out, size_t cap) {
+	uint8_t rb[4] = {0};
+	(void)fg_random_bytes(rb, sizeof(rb));
+	uint32_t v = ((uint32_t)rb[0] << 24) | ((uint32_t)rb[1] << 16) | ((uint32_t)rb[2] << 8) | rb[3];
+	snprintf(out, cap, "Gorilla%u", 1000u + (v % 9000u));
+}
+
+static void fg_load_snapshot(fg_ctx *ctx, const char *acct_id, bool is_anon_hint, fg_player_snapshot *snap) {
+	memset(snap, 0, sizeof(*snap));
+	snprintf(snap->display_name, sizeof(snap->display_name), "Gorilla");
+	snap->is_anonymous = is_anon_hint;
+	snap->gold_base = 101.0;
+
+	if (!ctx->env.pg || !ctx->env.pg->ops || !ctx->env.pg->ops->exec_params) return;
+
+	const char *params[1] = { acct_id };
+	fg_pg_result ar;
+	memset(&ar, 0, sizeof(ar));
+	if (ctx->env.pg->ops->exec_params(ctx->env.pg->impl,
+	        "SELECT COALESCE(display_name,'Gorilla'), COALESCE(username::text,''), is_anonymous FROM accounts WHERE id = $1",
+	        1, params, &ar) == 0 &&
+	    ar.row_count > 0 && ar.rows[0].col_count >= 3) {
+		if (ar.rows[0].cols[0] && ar.rows[0].cols[0][0]) {
+			snprintf(snap->display_name, sizeof(snap->display_name), "%s", ar.rows[0].cols[0]);
+		}
+		if (ar.rows[0].cols[1]) snprintf(snap->username, sizeof(snap->username), "%s", ar.rows[0].cols[1]);
+		if (ar.rows[0].cols[2]) snap->is_anonymous = (ar.rows[0].cols[2][0] == 't' || ar.rows[0].cols[2][0] == '1');
+	}
+	fg_pg_result_free(&ar);
+
+	fg_pg_result pr_res;
+	memset(&pr_res, 0, sizeof(pr_res));
+	if (ctx->env.pg->ops->exec_params(ctx->env.pg->impl,
+	        "SELECT cleared_level, endless_best, slot_machine_level, player_rank, chest_progress, "
+	        "gold_base, gold_k_power, diamond_base, diamond_k_power, banana_base, banana_k_power, "
+	        "selected_skin_id, selected_wing_id FROM progress WHERE account_id = $1",
+	        1, params, &pr_res) == 0 &&
+	    pr_res.row_count > 0) {
+		if (pr_res.rows[0].col_count > 0 && pr_res.rows[0].cols[0]) snap->cleared_level = atoi(pr_res.rows[0].cols[0]);
+		if (pr_res.rows[0].col_count >= 13) {
+			if (pr_res.rows[0].cols[1]) snap->endless_best = atoi(pr_res.rows[0].cols[1]);
+			if (pr_res.rows[0].cols[2]) snap->slot_machine_level = atoi(pr_res.rows[0].cols[2]);
+			if (pr_res.rows[0].cols[3]) snap->player_rank = atoi(pr_res.rows[0].cols[3]);
+			if (pr_res.rows[0].cols[4]) snap->chest_progress = atoi(pr_res.rows[0].cols[4]);
+			if (pr_res.rows[0].cols[5]) snap->gold_base = strtod(pr_res.rows[0].cols[5], NULL);
+			if (pr_res.rows[0].cols[6]) snap->gold_k = strtoll(pr_res.rows[0].cols[6], NULL, 10);
+			if (pr_res.rows[0].cols[7]) snap->diamond_base = strtod(pr_res.rows[0].cols[7], NULL);
+			if (pr_res.rows[0].cols[8]) snap->diamond_k = strtoll(pr_res.rows[0].cols[8], NULL, 10);
+			if (pr_res.rows[0].cols[9]) snap->banana_base = strtod(pr_res.rows[0].cols[9], NULL);
+			if (pr_res.rows[0].cols[10]) snap->banana_k = strtoll(pr_res.rows[0].cols[10], NULL, 10);
+			if (pr_res.rows[0].cols[11]) snap->selected_skin_id = atoi(pr_res.rows[0].cols[11]);
+			if (pr_res.rows[0].cols[12]) snap->selected_wing_id = atoi(pr_res.rows[0].cols[12]);
+		}
+	}
+	fg_pg_result_free(&pr_res);
+}
+
+static void fg_append_skins_json(fg_ctx *ctx, const char *acct_id, int sel_skin, int sel_wing, char *out,
+                                 size_t out_cap) {
+	size_t pos = (size_t)snprintf(out, out_cap,
+	                              "{\"selected_skin_id\":%d,\"selected_wing_id\":%d,"
+	                              "\"gatcha_cost\":{\"base\":100,\"k_power\":0},\"owned\":[",
+	                              sel_skin, sel_wing);
+	if (pos >= out_cap) return;
+	if (ctx->env.pg && ctx->env.pg->ops && ctx->env.pg->ops->exec_params) {
+		fg_pg_result sr;
+		memset(&sr, 0, sizeof(sr));
+		const char *params[1] = { acct_id };
+		if (ctx->env.pg->ops->exec_params(ctx->env.pg->impl,
+		        "SELECT kind, item_id, level, candy FROM skin_ownership WHERE account_id = $1 ORDER BY kind ASC, item_id ASC",
+		        1, params, &sr) == 0) {
+			for (size_t i = 0; i < sr.row_count; i++) {
+				if (sr.rows[i].col_count < 4) continue;
+				char esc_kind[32];
+				fg_json_escape(sr.rows[i].cols[0] ? sr.rows[i].cols[0] : "gorilla", esc_kind, sizeof(esc_kind));
+				int item_id = sr.rows[i].cols[1] ? atoi(sr.rows[i].cols[1]) : 0;
+				int lvl = sr.rows[i].cols[2] ? atoi(sr.rows[i].cols[2]) : 1;
+				int candy = sr.rows[i].cols[3] ? atoi(sr.rows[i].cols[3]) : 0;
+				size_t avail = out_cap - pos;
+				if (avail <= 4) break;
+				int w = snprintf(out + pos, avail - 3,
+				                 "%s{\"kind\":\"%s\",\"item_id\":%d,\"level\":%d,\"candy\":%d}",
+				                 i > 0 ? "," : "", esc_kind, item_id, lvl, candy);
+				if (w < 0 || (size_t)w >= avail - 3) {
+					out[pos] = '\0';
+					break;
+				}
+				pos += (size_t)w;
+			}
+		}
+		fg_pg_result_free(&sr);
+	}
+	snprintf(out + pos, out_cap - pos, "]}");
+}
+
+static int fg_emit_account_response(fg_http_resp *resp, const char *acct_id, const char *display_name,
+                                    const char *username, bool is_anon, const char *created_at,
+                                    const char *access_tok, const char *refresh_plain, int expires_in,
+                                    const char *sess_id, bool created, const char *cip) {
+	char esc_name[128], esc_user[128], esc_cat[64], esc_ip[128];
+	fg_json_escape(display_name && *display_name ? display_name : "Gorilla", esc_name, sizeof(esc_name));
+	fg_json_escape(username ? username : "", esc_user, sizeof(esc_user));
+	fg_json_escape(created_at && *created_at ? created_at : "2026-01-01T00:00:00Z", esc_cat, sizeof(esc_cat));
+	fg_json_escape(cip && *cip ? cip : "", esc_ip, sizeof(esc_ip));
+
+	char out[3072];
+	int n = snprintf(out, sizeof(out),
+	                 "{\"account\":{\"id\":\"%s\",\"display_name\":\"%s\",\"username\":\"%s\","
+	                 "\"is_anonymous\":%s,\"created_at\":\"%s\"},"
+	                 "\"tokens\":{\"access_token\":\"%s\",\"refresh_token\":\"%s\","
+	                 "\"expires_in\":%d,\"session_id\":\"%s\"},"
+	                 "\"created\":%s,\"client_ip\":\"%s\"}",
+	                 acct_id, esc_name, esc_user, is_anon ? "true" : "false", esc_cat,
+	                 access_tok, refresh_plain, expires_in, sess_id,
+	                 created ? "true" : "false", esc_ip);
+	if (n <= 0 || (size_t)n >= sizeof(out)) {
+		return write_err(resp, 500, "unavailable", "Account response overflow");
+	}
+	return fg_http_resp_set_json(resp, 200, out);
+}
 
 // ---- Run endpoints (GorillaEye) --------------------------------------------------------------
 
@@ -894,7 +1066,7 @@ int fg_on_http_internal(fg_ctx *ctx, const fg_http_req *req, fg_http_resp *resp,
 			write_err(resp, 405, "method_not_allowed", "Method not allowed");
 			return 1;
 		}
-		char buf[512];
+		char buf[1536];
 		snprintf(buf, sizeof(buf), "{\"values\":%s,\"source\":\"reconstructed_defaults\"}", RECONSTRUCTED_CONFIG_JSON);
 		fg_http_resp_set_json(resp, 200, buf);
 		return 1;
@@ -905,7 +1077,7 @@ int fg_on_http_internal(fg_ctx *ctx, const fg_http_req *req, fg_http_resp *resp,
 			write_err(resp, 405, "method_not_allowed", "Method not allowed");
 			return 1;
 		}
-		char buf[512];
+		char buf[1536];
 		snprintf(buf, sizeof(buf),
 		         "{\"source\":\"reconstructed_shipped_defaults\",\"config\":%s,"
 		         "\"reset_policy\":\"all_time\",\"rewards_status\":\"original_rules_unavailable\"}",
@@ -924,42 +1096,134 @@ int fg_on_http_internal(fg_ctx *ctx, const fg_http_req *req, fg_http_resp *resp,
 			write_err(resp, 405, "method_not_allowed", "Method not allowed");
 			return 1;
 		}
-		char dname[64] = "Gorilla";
+		char dname[64] = "";
+		char dev_key[128] = "";
 		if (req->body && req->body_len > 0) {
 			fg_json_get_string((const char *)req->body, req->body_len, "display_name", dname, sizeof(dname));
+			fg_json_get_string((const char *)req->body, req->body_len, "device_key", dev_key, sizeof(dev_key));
 		}
-		char acct_id[37], sess_id[37];
-		if (fg_uuid_v4(acct_id) != 0 || fg_uuid_v4(sess_id) != 0) {
-			write_err(resp, 503, "unavailable", "Could not allocate account identity");
+		char dev_dig_hex[65] = "";
+		bool has_dev = (fg_device_key_digest_hex(dev_key, dev_dig_hex) == 0);
+
+		char acct_id[37] = "";
+		char sess_id[37] = "";
+		char username[64] = "";
+		char created_at[64] = "2026-01-01T00:00:00Z";
+		bool is_anon = true;
+		bool created = true;
+
+		if (ctx->env.pg && ctx->env.pg->ops && ctx->env.pg->ops->exec_params && has_dev) {
+			fg_pg_result lr;
+			memset(&lr, 0, sizeof(lr));
+			const char *lp[1] = { dev_dig_hex };
+			if (ctx->env.pg->ops->exec_params(ctx->env.pg->impl,
+			        "SELECT a.id::text, COALESCE(a.display_name,'Gorilla'), COALESCE(a.username::text,''), "
+			        "a.is_anonymous, to_char(a.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') "
+			        "FROM device_credentials d JOIN accounts a ON a.id = d.account_id "
+			        "WHERE d.credential_hash = decode($1, 'hex') AND a.disabled_at IS NULL LIMIT 1",
+			        1, lp, &lr) == 0 &&
+			    lr.row_count > 0 && lr.rows[0].col_count >= 5 && lr.rows[0].cols[0]) {
+				snprintf(acct_id, sizeof(acct_id), "%s", lr.rows[0].cols[0]);
+				if (lr.rows[0].cols[1] && lr.rows[0].cols[1][0]) {
+					snprintf(dname, sizeof(dname), "%s", lr.rows[0].cols[1]);
+				}
+				if (lr.rows[0].cols[2]) snprintf(username, sizeof(username), "%s", lr.rows[0].cols[2]);
+				if (lr.rows[0].cols[3]) is_anon = (lr.rows[0].cols[3][0] == 't' || lr.rows[0].cols[3][0] == '1');
+				if (lr.rows[0].cols[4] && lr.rows[0].cols[4][0]) {
+					snprintf(created_at, sizeof(created_at), "%s", lr.rows[0].cols[4]);
+				}
+				created = false;
+			}
+			fg_pg_result_free(&lr);
+			if (!created) {
+				fg_pg_result tr;
+				memset(&tr, 0, sizeof(tr));
+				(void)ctx->env.pg->ops->exec_params(ctx->env.pg->impl,
+				    "UPDATE device_credentials SET last_seen_at = now() WHERE credential_hash = decode($1, 'hex')",
+				    1, lp, &tr);
+				fg_pg_result_free(&tr);
+			}
+		}
+
+		if (created) {
+			if (!dname[0]) fg_random_gorilla_name(dname, sizeof(dname));
+			if (fg_uuid_v4(acct_id) != 0) {
+				write_err(resp, 503, "unavailable", "Could not allocate account identity");
+				return 1;
+			}
+		}
+		if (fg_uuid_v4(sess_id) != 0) {
+			write_err(resp, 503, "unavailable", "Could not allocate session identity");
 			return 1;
 		}
 		char refresh_plain[64];
 		uint8_t refresh_dig[32], ip_dig[32];
+		char refresh_hex[65], ip_hex[65];
 		if (fg_token_new_refresh(refresh_plain, sizeof(refresh_plain), refresh_dig) != 0) {
 			write_err(resp, 503, "unavailable", "Could not mint refresh token");
 			return 1;
 		}
 		fg_ip_digest(cip, ip_dig);
+		fg_hex_encode(refresh_dig, 32, refresh_hex);
+		fg_hex_encode(ip_dig, 32, ip_hex);
 
 		if (ctx->env.pg && ctx->env.pg->ops && ctx->env.pg->ops->exec_params) {
-			fg_pg_result r;
-			memset(&r, 0, sizeof(r));
-			const char *p1[2] = { acct_id, dname };
-			int irc = ctx->env.pg->ops->exec_params(ctx->env.pg->impl,
-			    "INSERT INTO accounts (id, display_name, is_anonymous) VALUES ($1, $2, true) ON CONFLICT DO NOTHING",
-			    2, p1, &r);
-			fg_pg_result_free(&r);
-			if (irc != 0) {
-				write_err(resp, 503, "unavailable", "Could not create account");
-				return 1;
+			if (created) {
+				fg_pg_result r;
+				memset(&r, 0, sizeof(r));
+				const char *p1[2] = { acct_id, dname };
+				int irc = ctx->env.pg->ops->exec_params(ctx->env.pg->impl,
+				    "INSERT INTO accounts (id, display_name, is_anonymous) VALUES ($1, $2, true) ON CONFLICT DO NOTHING",
+				    2, p1, &r);
+				fg_pg_result_free(&r);
+				if (irc != 0) {
+					write_err(resp, 503, "unavailable", "Could not create account");
+					return 1;
+				}
+				const char *ap[1] = { acct_id };
+				memset(&r, 0, sizeof(r));
+				(void)ctx->env.pg->ops->exec_params(ctx->env.pg->impl,
+				    "INSERT INTO progress (account_id, gold_base) VALUES ($1, 101) ON CONFLICT DO NOTHING",
+				    1, ap, &r);
+				fg_pg_result_free(&r);
+				memset(&r, 0, sizeof(r));
+				(void)ctx->env.pg->ops->exec_params(ctx->env.pg->impl,
+				    "INSERT INTO skin_ownership (account_id, kind, item_id, level) "
+				    "VALUES ($1, 'gorilla', 0, 1), ($1, 'wing', 0, 1) "
+				    "ON CONFLICT (account_id, kind, item_id) DO NOTHING",
+				    1, ap, &r);
+				fg_pg_result_free(&r);
+				memset(&r, 0, sizeof(r));
+				(void)ctx->env.pg->ops->exec_params(ctx->env.pg->impl,
+				    "INSERT INTO account_grants (account_id, grant_key) VALUES ($1, 'title_start') ON CONFLICT DO NOTHING",
+				    1, ap, &r);
+				fg_pg_result_free(&r);
+				if (has_dev) {
+					memset(&r, 0, sizeof(r));
+					const char *dp[2] = { acct_id, dev_dig_hex };
+					(void)ctx->env.pg->ops->exec_params(ctx->env.pg->impl,
+					    "INSERT INTO device_credentials (account_id, credential_hash) "
+					    "VALUES ($1, decode($2, 'hex')) ON CONFLICT DO NOTHING",
+					    2, dp, &r);
+					fg_pg_result_free(&r);
+				}
 			}
+			fg_pg_result sr;
+			memset(&sr, 0, sizeof(sr));
+			const char *sp[4] = { sess_id, acct_id, refresh_hex, ip_hex };
+			(void)ctx->env.pg->ops->exec_params(ctx->env.pg->impl,
+			    "INSERT INTO sessions (id, account_id, family_id, refresh_token_hash, expires_at, ip_hash) "
+			    "VALUES ($1, $2, $1, decode($3, 'hex'), now() + interval '90 days', decode($4, 'hex')) "
+			    "ON CONFLICT DO NOTHING",
+			    4, sp, &sr);
+			fg_pg_result_free(&sr);
 		}
 
 		fg_principal pr;
 		memset(&pr, 0, sizeof(pr));
 		snprintf(pr.account_id, sizeof(pr.account_id), "%s", acct_id);
 		snprintf(pr.session_id, sizeof(pr.session_id), "%s", sess_id);
-		pr.is_anonymous = true;
+		pr.is_anonymous = is_anon;
 
 		char access_tok[1024];
 		int64_t exp_sec = 0;
@@ -970,16 +1234,87 @@ int fg_on_http_internal(fg_ctx *ctx, const fg_http_req *req, fg_http_resp *resp,
 			write_err(resp, 500, "unavailable", "Could not mint access token");
 			return 1;
 		}
-		char esc_name[128], esc_ip[128];
-		fg_json_escape(dname, esc_name, sizeof(esc_name));
-		fg_json_escape(cip, esc_ip, sizeof(esc_ip));
-		char out[2048];
-		snprintf(out, sizeof(out),
-		         "{\"account\":{\"id\":\"%s\",\"display_name\":\"%s\",\"is_anonymous\":true},"
-		         "\"access_token\":\"%s\",\"refresh_token\":\"%s\",\"expires_in\":%d,"
-		         "\"session_id\":\"%s\",\"client_ip\":\"%s\"}",
-		         acct_id, esc_name, access_tok, refresh_plain, tm.access_ttl_sec, sess_id, esc_ip);
-		fg_http_resp_set_json(resp, 200, out);
+		fg_emit_account_response(resp, acct_id, dname, username, is_anon, created_at,
+		                         access_tok, refresh_plain, tm.access_ttl_sec, sess_id, created, cip);
+		return 1;
+	}
+
+	if (strcmp(path, "/v2/auth/refresh") == 0) {
+		if (strcmp(req->method, "POST") != 0) {
+			fg_http_resp_add_header(resp, "Allow", "POST");
+			write_err(resp, 405, "method_not_allowed", "Method not allowed");
+			return 1;
+		}
+		char old_refresh[256] = "";
+		if (!req->body || fg_json_get_string((const char *)req->body, req->body_len,
+		                                     "refresh_token", old_refresh, sizeof(old_refresh)) != 0 ||
+		    !old_refresh[0]) {
+			write_err(resp, 400, "invalid_request", "refresh_token is required");
+			return 1;
+		}
+		if (!ctx->env.pg || !ctx->env.pg->ops || !ctx->env.pg->ops->exec_params) {
+			write_err(resp, 503, "unavailable", "Database unavailable");
+			return 1;
+		}
+		uint8_t old_dig[32], new_dig[32], ip_dig[32];
+		char old_hex[65], new_plain[64], new_hex[65], ip_hex[65];
+		fg_token_refresh_digest(old_refresh, old_dig);
+		fg_hex_encode(old_dig, 32, old_hex);
+		if (fg_token_new_refresh(new_plain, sizeof(new_plain), new_dig) != 0) {
+			write_err(resp, 503, "unavailable", "Could not mint refresh token");
+			return 1;
+		}
+		fg_ip_digest(cip, ip_dig);
+		fg_hex_encode(new_dig, 32, new_hex);
+		fg_hex_encode(ip_dig, 32, ip_hex);
+
+		fg_pg_result r;
+		memset(&r, 0, sizeof(r));
+		const char *rp[3] = { new_hex, ip_hex, old_hex };
+		int qrc = ctx->env.pg->ops->exec_params(ctx->env.pg->impl,
+		    "UPDATE sessions s SET refresh_token_hash = decode($1, 'hex'), ip_hash = decode($2, 'hex'), "
+		    "expires_at = now() + interval '90 days' "
+		    "FROM accounts a WHERE s.account_id = a.id AND s.refresh_token_hash = decode($3, 'hex') "
+		    "AND s.revoked_at IS NULL AND s.expires_at > now() AND a.disabled_at IS NULL "
+		    "RETURNING s.id::text, a.id::text, COALESCE(a.display_name,'Gorilla'), COALESCE(a.username::text,''), "
+		    "a.is_anonymous, to_char(a.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')",
+		    3, rp, &r);
+		if (qrc != 0) {
+			fg_pg_result_free(&r);
+			write_err(resp, 503, "unavailable", "Refresh lookup failed");
+			return 1;
+		}
+		if (r.row_count == 0 || r.rows[0].col_count < 6) {
+			fg_pg_result_free(&r);
+			write_err(resp, 401, "invalid_refresh_token", "Refresh token is invalid or expired");
+			return 1;
+		}
+		char sess_id[37] = "", acct_id[37] = "", dname[64] = "Gorilla", username[64] = "", created_at[64] = "";
+		if (r.rows[0].cols[0]) snprintf(sess_id, sizeof(sess_id), "%s", r.rows[0].cols[0]);
+		if (r.rows[0].cols[1]) snprintf(acct_id, sizeof(acct_id), "%s", r.rows[0].cols[1]);
+		if (r.rows[0].cols[2] && r.rows[0].cols[2][0]) snprintf(dname, sizeof(dname), "%s", r.rows[0].cols[2]);
+		if (r.rows[0].cols[3]) snprintf(username, sizeof(username), "%s", r.rows[0].cols[3]);
+		bool is_anon = r.rows[0].cols[4] ? (r.rows[0].cols[4][0] == 't' || r.rows[0].cols[4][0] == '1') : true;
+		if (r.rows[0].cols[5]) snprintf(created_at, sizeof(created_at), "%s", r.rows[0].cols[5]);
+		fg_pg_result_free(&r);
+
+		fg_principal pr;
+		memset(&pr, 0, sizeof(pr));
+		snprintf(pr.account_id, sizeof(pr.account_id), "%s", acct_id);
+		snprintf(pr.session_id, sizeof(pr.session_id), "%s", sess_id);
+		pr.is_anonymous = is_anon;
+
+		char access_tok[1024];
+		int64_t exp_sec = 0;
+		pthread_rwlock_rdlock(&ctx->cfg_lock);
+		fg_token_mgr tm = ctx->tokens;
+		pthread_rwlock_unlock(&ctx->cfg_lock);
+		if (fg_token_mint_access(&tm, &pr, fg_wall_sec(ctx), access_tok, sizeof(access_tok), &exp_sec) != 0) {
+			write_err(resp, 500, "unavailable", "Could not mint access token");
+			return 1;
+		}
+		fg_emit_account_response(resp, acct_id, dname, username, is_anon, created_at,
+		                         access_tok, new_plain, tm.access_ttl_sec, sess_id, false, cip);
 		return 1;
 	}
 
@@ -1086,28 +1421,50 @@ int fg_on_http_internal(fg_ctx *ctx, const fg_http_req *req, fg_http_resp *resp,
 			fg_http_resp_set_json(resp, 200, out);
 			return 1;
 		}
-		int cleared = 0;
-		if (ctx->env.pg && ctx->env.pg->ops && ctx->env.pg->ops->exec_params) {
-			fg_pg_result r;
-			memset(&r, 0, sizeof(r));
-			const char *params[1] = { pr.account_id };
-			if (ctx->env.pg->ops->exec_params(ctx->env.pg->impl,
-			        "SELECT cleared_level FROM progress WHERE account_id = $1", 1, params, &r) == 0 &&
-			    r.row_count > 0 && r.rows[0].col_count > 0 && r.rows[0].cols[0]) {
-				cleared = atoi(r.rows[0].cols[0]);
-			}
-			fg_pg_result_free(&r);
+		fg_player_snapshot snap;
+		fg_load_snapshot(ctx, pr.account_id, pr.is_anonymous, &snap);
+		char esc_name[128];
+		fg_json_escape(snap.display_name, esc_name, sizeof(esc_name));
+
+		if (strcmp(path, "/v2/account") == 0) {
+			char esc_user[128], out[512];
+			fg_json_escape(snap.username, esc_user, sizeof(esc_user));
+			snprintf(out, sizeof(out),
+			         "{\"account\":{\"id\":\"%s\",\"display_name\":\"%s\",\"username\":\"%s\",\"is_anonymous\":%s}}",
+			         pr.account_id, esc_name, esc_user, snap.is_anonymous ? "true" : "false");
+			fg_http_resp_set_json(resp, 200, out);
+			return 1;
 		}
-		char out[512];
+
+		char skins_json[2048];
+		fg_append_skins_json(ctx, pr.account_id, snap.selected_skin_id, snap.selected_wing_id,
+		                     skins_json, sizeof(skins_json));
+		char out[4096];
 		snprintf(out, sizeof(out),
-		         "{\"account\":{\"id\":\"%s\",\"is_anonymous\":%s},\"progress\":{\"cleared_level\":%d}}",
-		         pr.account_id, pr.is_anonymous ? "true" : "false", cleared);
+		         "{\"player\":{\"id\":\"%s\",\"display_name\":\"%s\",\"cleared_level\":%d,"
+		         "\"player_rank\":%d,\"endless_best\":%d,\"slot_machine_level\":%d,\"chest_progress\":%d},"
+		         "\"wallet\":{\"gold\":{\"base\":%.17g,\"k_power\":%lld},"
+		         "\"diamond\":{\"base\":%.17g,\"k_power\":%lld},"
+		         "\"banana\":{\"base\":%.17g,\"k_power\":%lld}},"
+		         "\"skins\":%s,\"active_run\":false}",
+		         pr.account_id, esc_name, snap.cleared_level, snap.player_rank, snap.endless_best,
+		         snap.slot_machine_level, snap.chest_progress, snap.gold_base, snap.gold_k,
+		         snap.diamond_base, snap.diamond_k, snap.banana_base, snap.banana_k, skins_json);
 		fg_http_resp_set_json(resp, 200, out);
 		return 1;
 	}
 
 	if (strcmp(path, "/v2/wallet") == 0) {
-		fg_http_resp_set_json(resp, 200, "{\"gold_base\":101,\"gold_k_power\":0,\"diamond_base\":5,\"diamond_k_power\":0}");
+		fg_player_snapshot snap;
+		fg_load_snapshot(ctx, pr.account_id, pr.is_anonymous, &snap);
+		char out[512];
+		snprintf(out, sizeof(out),
+		         "{\"gold\":{\"base\":%.17g,\"k_power\":%lld},"
+		         "\"diamond\":{\"base\":%.17g,\"k_power\":%lld},"
+		         "\"banana\":{\"base\":%.17g,\"k_power\":%lld}}",
+		         snap.gold_base, snap.gold_k, snap.diamond_base, snap.diamond_k,
+		         snap.banana_base, snap.banana_k);
+		fg_http_resp_set_json(resp, 200, out);
 		return 1;
 	}
 	if (strcmp(path, "/v2/inventory") == 0) {
@@ -1115,7 +1472,12 @@ int fg_on_http_internal(fg_ctx *ctx, const fg_http_req *req, fg_http_resp *resp,
 		return 1;
 	}
 	if (strcmp(path, "/v2/skins") == 0) {
-		fg_http_resp_set_json(resp, 200, "{\"selected_skin_id\":0,\"selected_wing_id\":0,\"skins\":[]}");
+		fg_player_snapshot snap;
+		fg_load_snapshot(ctx, pr.account_id, pr.is_anonymous, &snap);
+		char skins_json[2048];
+		fg_append_skins_json(ctx, pr.account_id, snap.selected_skin_id, snap.selected_wing_id,
+		                     skins_json, sizeof(skins_json));
+		fg_http_resp_set_json(resp, 200, skins_json);
 		return 1;
 	}
 	if (strcmp(path, "/v2/leaderboard/me") == 0) {
