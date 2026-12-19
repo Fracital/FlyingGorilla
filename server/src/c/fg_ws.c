@@ -159,7 +159,8 @@ static bool is_playing_elsewhere(fg_ctx *ctx, const char *account_id, uint64_t c
 }
 
 static int send_ws_reply(fg_ws_conn *conn, bool is_v2, uint32_t seq, const char *id_str,
-                         bool ok, const char *body_json, const char *err_code, const char *err_msg) {
+                         bool ok, const char *body_json, const char *err_code, const char *err_msg,
+                         int err_status) {
 	if (!conn || !conn->send) return -1;
 	size_t blen = body_json ? strlen(body_json) : 0;
 	size_t cap = FG_WS_BIN_HEADER_LEN + blen + 512;
@@ -181,6 +182,10 @@ static int send_ws_reply(fg_ws_conn *conn, bool is_v2, uint32_t seq, const char 
 		if (ok) {
 			if (body_json && *body_json) n = snprintf(payload, pay_cap, "{\"ok\":true,\"body\":%s}", body_json);
 			else n = snprintf(payload, pay_cap, "{\"ok\":true}");
+		} else if (err_status > 0) {
+			n = snprintf(payload, pay_cap,
+			             "{\"ok\":false,\"error\":{\"code\":\"%s\",\"message\":\"%s\",\"status\":%d}}",
+			             esc_code, esc_msg, err_status);
 		} else {
 			n = snprintf(payload, pay_cap, "{\"ok\":false,\"error\":{\"code\":\"%s\",\"message\":\"%s\"}}",
 			             esc_code, esc_msg);
@@ -216,6 +221,10 @@ static int send_ws_reply(fg_ws_conn *conn, bool is_v2, uint32_t seq, const char 
 		} else {
 			n = snprintf(payload, pay_cap, "{\"v\":1,\"id\":\"%s\",\"ok\":true}", esc_id);
 		}
+	} else if (err_status > 0) {
+		n = snprintf(payload, pay_cap,
+		             "{\"v\":1,\"id\":\"%s\",\"ok\":false,\"error\":{\"code\":\"%s\",\"message\":\"%s\",\"status\":%d}}",
+		             esc_id, esc_code, esc_msg, err_status);
 	} else {
 		n = snprintf(payload, pay_cap,
 		             "{\"v\":1,\"id\":\"%s\",\"ok\":false,\"error\":{\"code\":\"%s\",\"message\":\"%s\"}}",
@@ -365,27 +374,27 @@ int fg_on_ws(fg_ctx *ctx, fg_ws_conn *conn, const fg_ws_frame *frame) {
 		int64_t ver = 0;
 		if (fg_json_get_int64(json, json_len, "v", &ver) != 0 || ver != 1) {
 			send_ws_reply(conn, false, 0, "", false, NULL, "unsupported_version",
-			              "Protocol version is not supported");
+			              "Protocol version is not supported", 400);
 			return 1;
 		}
 		if (fg_json_get_string(json, json_len, "id", id_str, sizeof(id_str)) != 0 ||
 		    !fg_valid_id(id_str, 64)) {
 			send_ws_reply(conn, false, 0, "", false, NULL, "invalid_id",
-			              "Command id must be 1-64 URL-safe characters");
+			              "Command id must be 1-64 URL-safe characters", 400);
 			return 1;
 		}
 	}
 
 	char op[65] = "";
 	if (fg_json_get_string(json, json_len, "op", op, sizeof(op)) != 0 || !op[0]) {
-		send_ws_reply(conn, is_v2, seq, id_str, false, NULL, "invalid_operation", "Operation name is invalid");
+		send_ws_reply(conn, is_v2, seq, id_str, false, NULL, "invalid_operation", "Operation name is invalid", 400);
 		return 1;
 	}
 
 	if (strcmp(op, "hello") == 0 || strcmp(op, "ping") == 0) {
 		if (!fg_rate_limiter_allow(&ctx->limiter, cip, fg_now_ms(ctx))) {
 			atomic_fetch_add_explicit(&ctx->rate_limited, 1, memory_order_relaxed);
-			send_ws_reply(conn, is_v2, seq, id_str, false, NULL, "rate_limited", "Request rate exceeded");
+			send_ws_reply(conn, is_v2, seq, id_str, false, NULL, "rate_limited", "Request rate exceeded", 429);
 			return 1;
 		}
 		char body[256];
@@ -396,7 +405,7 @@ int fg_on_ws(fg_ctx *ctx, fg_ws_conn *conn, const fg_ws_frame *frame) {
 		} else {
 			snprintf(body, sizeof(body), "{\"unix_milliseconds\":%llu}", (unsigned long long)fg_now_ms(ctx));
 		}
-		send_ws_reply(conn, is_v2, seq, id_str, true, body, NULL, NULL);
+		send_ws_reply(conn, is_v2, seq, id_str, true, body, NULL, NULL, 200);
 		return 1;
 	}
 
@@ -451,7 +460,7 @@ int fg_on_ws(fg_ctx *ctx, fg_ws_conn *conn, const fg_ws_frame *frame) {
 		char run_id[64] = "";
 		if (fg_json_get_string(body_raw, body_len, "run_id", run_id, sizeof(run_id)) != 0 ||
 		    !fg_valid_id(run_id, 63)) {
-			send_ws_reply(conn, is_v2, seq, id_str, false, NULL, "invalid_request", "valid run_id is required");
+			send_ws_reply(conn, is_v2, seq, id_str, false, NULL, "invalid_request", "valid run_id is required", 400);
 			return 1;
 		}
 		snprintf(route_path, sizeof(route_path), "/v2/runs/%s/segments", run_id);
@@ -461,7 +470,7 @@ int fg_on_ws(fg_ctx *ctx, fg_ws_conn *conn, const fg_ws_frame *frame) {
 		char sid[96] = "";
 		if (fg_json_get_string(body_raw, body_len, "session_id", sid, sizeof(sid)) != 0 ||
 		    !sid[0] || strchr(sid, '/') != NULL) {
-			send_ws_reply(conn, is_v2, seq, id_str, false, NULL, "invalid_request", "session_id is required");
+			send_ws_reply(conn, is_v2, seq, id_str, false, NULL, "invalid_request", "session_id is required", 400);
 			return 1;
 		}
 		snprintf(route_path, sizeof(route_path), "/v2/account/sessions/%s", sid);
@@ -471,7 +480,7 @@ int fg_on_ws(fg_ctx *ctx, fg_ws_conn *conn, const fg_ws_frame *frame) {
 		char cid[320] = "";
 		if (fg_json_get_string(body_raw, body_len, "credential_id", cid, sizeof(cid)) != 0 ||
 		    !cid[0] || strchr(cid, '/') != NULL) {
-			send_ws_reply(conn, is_v2, seq, id_str, false, NULL, "invalid_request", "credential_id is required");
+			send_ws_reply(conn, is_v2, seq, id_str, false, NULL, "invalid_request", "credential_id is required", 400);
 			return 1;
 		}
 		snprintf(route_path, sizeof(route_path), "/v2/account/passkeys/%s", cid);
@@ -487,16 +496,16 @@ int fg_on_ws(fg_ctx *ctx, fg_ws_conn *conn, const fg_ws_frame *frame) {
 	}
 
 	if (!method) {
-		send_ws_reply(conn, is_v2, seq, id_str, false, NULL, "unknown_operation", "Operation is not available");
+		send_ws_reply(conn, is_v2, seq, id_str, false, NULL, "unknown_operation", "Operation is not available", 404);
 		return 1;
 	}
 	if (needs_auth && !has_verified) {
-		send_ws_reply(conn, is_v2, seq, id_str, false, NULL, "unauthorized", "Valid bearer token required");
+		send_ws_reply(conn, is_v2, seq, id_str, false, NULL, "unauthorized", "Valid bearer token required", 401);
 		return 1;
 	}
 	if (strcmp(op, "run.start") == 0 && !acquire_play_lock(ctx, verified.account_id, conn->conn_id)) {
 		send_ws_reply(conn, is_v2, seq, id_str, false, NULL, "run_already_open",
-		              "Another device is playing right now");
+		              "Another device is playing right now", 409);
 		return 1;
 	}
 
@@ -510,7 +519,7 @@ int fg_on_ws(fg_ctx *ctx, fg_ws_conn *conn, const fg_ws_frame *frame) {
 		if (body_len > 0 && fg_json_iter_object(body_raw, body_len, ws_query_iter_cb, &qb) != 0) {
 			fg_sb_free(&qb.sb);
 			send_ws_reply(conn, is_v2, seq, id_str, false, NULL, "invalid_request",
-			              "GET command values must be scalar");
+			              "GET command values must be scalar", 400);
 			return 1;
 		}
 		if (strncmp(route_path, "/v2/leaderboard", 15) == 0 && !qb.has_mode) {
@@ -555,7 +564,8 @@ int fg_on_ws(fg_ctx *ctx, fg_ws_conn *conn, const fg_ws_frame *frame) {
 	}
 
 	if (hresp.status >= 200 && hresp.status < 300) {
-		send_ws_reply(conn, is_v2, seq, id_str, true, hresp.body ? (const char *)hresp.body : "{}", NULL, NULL);
+		send_ws_reply(conn, is_v2, seq, id_str, true, hresp.body ? (const char *)hresp.body : "{}", NULL, NULL,
+		              hresp.status);
 	} else {
 		char ecode[64] = "unavailable";
 		char emsg[256] = "Service temporarily unavailable";
@@ -567,7 +577,7 @@ int fg_on_ws(fg_ctx *ctx, fg_ws_conn *conn, const fg_ws_frame *frame) {
 				fg_json_get_string(eobj, elen, "message", emsg, sizeof(emsg));
 			}
 		}
-		send_ws_reply(conn, is_v2, seq, id_str, false, NULL, ecode, emsg);
+		send_ws_reply(conn, is_v2, seq, id_str, false, NULL, ecode, emsg, hresp.status);
 	}
 	fg_http_resp_free(&hresp);
 	return 1;
