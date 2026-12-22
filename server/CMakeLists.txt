@@ -80,17 +80,30 @@ set(FG_CORE_SOURCES
 )
 
 set(FG_HAS_HW_APP FALSE)
+if(NOT EXISTS "${HOLYWISP_DIR}/include/holywisp/app.h" AND EXISTS "/home/dev/src/holyWisp/include/holywisp/app.h")
+  set(HOLYWISP_DIR "/home/dev/src/holyWisp")
+endif()
 if(EXISTS "${HOLYWISP_DIR}/include/holywisp/app.h")
   set(FG_HAS_HW_APP TRUE)
   list(APPEND FG_CORE_SOURCES src/c/hw_module.c)
   message(STATUS "flyinggorilla: holyWisp App ABI enabled (${HOLYWISP_DIR}/include/holywisp/app.h)")
 endif()
 
-add_library(flyinggorilla STATIC ${FG_CORE_SOURCES})
-set_target_properties(flyinggorilla PROPERTIES OUTPUT_NAME flyinggorilla)
-target_include_directories(flyinggorilla
+# Compile core C11 sources once (PIC) and reuse object files for both libflyinggorilla.a and libhw_flyinggorilla.so.
+add_library(fg_core_obj OBJECT ${FG_CORE_SOURCES})
+target_include_directories(fg_core_obj
   PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/include
   PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/c ${FG_PG_INCS}
+)
+if(FG_HAS_HW_APP)
+  target_include_directories(fg_core_obj PUBLIC "${HOLYWISP_DIR}/include")
+endif()
+target_link_libraries(fg_core_obj PUBLIC fg_flags ${FG_CRYPTO_LIBS})
+
+add_library(flyinggorilla STATIC $<TARGET_OBJECTS:fg_core_obj>)
+set_target_properties(flyinggorilla PROPERTIES OUTPUT_NAME flyinggorilla)
+target_include_directories(flyinggorilla
+  PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 if(FG_HAS_HW_APP)
   target_include_directories(flyinggorilla PUBLIC "${HOLYWISP_DIR}/include")
@@ -99,11 +112,10 @@ target_link_libraries(flyinggorilla PUBLIC fg_flags Threads::Threads m ${FG_PG_L
 
 # Dynamic module target (`libhw_flyinggorilla.so`) loaded by holyWisp's `use flyinggorilla;` via dlopen().
 if(FG_HAS_HW_APP)
-  add_library(hw_flyinggorilla SHARED ${FG_CORE_SOURCES})
+  add_library(hw_flyinggorilla SHARED $<TARGET_OBJECTS:fg_core_obj>)
   set_target_properties(hw_flyinggorilla PROPERTIES OUTPUT_NAME hw_flyinggorilla)
   target_include_directories(hw_flyinggorilla
-    PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}/include "${HOLYWISP_DIR}/include"
-    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/c ${FG_PG_INCS}
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include "${HOLYWISP_DIR}/include"
   )
   target_link_libraries(hw_flyinggorilla PRIVATE fg_flags Threads::Threads m ${FG_PG_LIBS} ${FG_CRYPTO_LIBS} ${CMAKE_DL_LIBS})
 endif()

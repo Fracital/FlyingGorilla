@@ -7,7 +7,7 @@
     "linux-x64",
     "windows-x64"
   ],
-  "defaultBranch": "main",
+  "defaultBranch": "v3.10.0-anticheat",
   "autoShip": false,
   "sandbox": true
 }
