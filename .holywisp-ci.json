@@ -9,5 +9,9 @@
   ],
   "defaultBranch": "v3.10.0-anticheat",
   "autoShip": false,
-  "sandbox": true
+  "sandbox": true,
+  "commands": {
+    "build": "cmake -S server -B server/build-ci -DCMAKE_BUILD_TYPE=Release -DFG_WERROR=ON -DHOLYWISP_DIR=/home/dev/src/holyWisp && cmake --build server/build-ci -j",
+    "test": "ctest --test-dir server/build-ci --output-on-failure -j 16 && node server/deploy/test_cache.cjs"
+  }
 }
