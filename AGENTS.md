@@ -257,9 +257,25 @@ error's line number against the total to judge staleness.
 - `"Unity not detected (no fresh discovery files found)"` means the editor is
   mid-compile/reload. Wait and retry, or read `Logs/Editor.log`.
 
-### Backend: test and build
+### Backend: test, CI, and build
+
+Local gate and CI use `holywisp ci` (configured in `.holywisp-ci.json`, live at `https://ci.eli.gift/` on devbox `holywisp-ci.service`, bwrap-sandboxed with GitHub Commit Status reporting). Pushing to `origin` triggers `https://ci.eli.gift/webhook/github` automatically.
 
 ```bash
+# Fast local gate (or call hw_verify MCP tool)
+cmake -S server -B server/build-c -DCMAKE_BUILD_TYPE=Release -DFG_WERROR=ON
+cmake --build server/build-c -j
+ctest --test-dir server/build-c --output-on-failure
+
+# Track holywisp CI runs from CLI (or hw_ci MCP tool)
+holywisp ci latest fg
+holywisp ci watch <runId>
+holywisp ci logs <runId>
+
+# Deploy when green (requires explicit authorization)
+# hw_ship / hw_deploy for target fg
+
+# Legacy Go backend checks (kept during retirement)
 cd server
 make check        # test + race + vet + syntax + build
 make test         # go test ./... -count=1  AND  python3 -m unittest discover -s deploy -p 'test_*.py'

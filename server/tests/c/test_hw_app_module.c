@@ -11,13 +11,25 @@
  *   - Full GorillaEye run.start + run.segment flow over /fg/socket and /v2/runs/start
  */
 #include "holywisp/app.h"
+#include "holywisp/hw.h"
+#include "holywisp/log.h"
 #include "internal.h"
 #include "test.h"
 
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 
 extern const hw_app_module *hw_app_module_v1(void);
+
+// Minimal host runtime stubs required by holyWisp's app_registry.c in standalone test builds.
+_Atomic int g_hw_log_level = 99;
+uint64_t hw_now_ms(void) { return 0; }
+void hw_log(int level, const char *tag, const char *fmt, ...) {
+	(void)level;
+	(void)tag;
+	(void)fmt;
+}
 
 // ---- Host-owned Redis & Postgres mocks (verifying borrowed lifetime) -------------------------
 
