@@ -208,7 +208,7 @@ int fg_ct_equal(const uint8_t *a, const uint8_t *b, size_t len) {
 }
 
 void fg_hex_encode(const uint8_t *in, size_t len, char *out) {
-	static const char HEX[16] = "0123456789abcdef";
+	static const char HEX[] = "0123456789abcdef";
 	for (size_t i = 0; i < len; i++) {
 		out[i * 2] = HEX[(in[i] >> 4) & 0x0fu];
 		out[i * 2 + 1] = HEX[in[i] & 0x0fu];
